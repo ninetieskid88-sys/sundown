@@ -37,8 +37,9 @@ enough back for the house overnight, learned from your own usage.
 
 ## Before you start
 
-- **Only one thing can control the battery.** Turn off battery control in any other app (e.g. Amber SmartShift,
-  a VPP) first, or they will fight Sundown, and take over whenever Sundown is offline.
+- **Only one thing can control the battery.** If anything else sends the inverter commands (a retailer or
+  virtual power plant program, home automation, another script), turn its battery control off first, or it
+  will fight Sundown. Sundown logs it as "inverter changed outside the app".
 - **VPNs:** a VPN on the computer running Sundown can block its access to your home network (the inverter).
   Allow LAN connections in the VPN's settings (e.g. Proton VPN: "Allow LAN connections").
 
