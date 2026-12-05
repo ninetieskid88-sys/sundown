@@ -14,7 +14,9 @@ enough back for the house overnight, learned from your own usage.
 - **Log:** every command, who did it and why, plus each export session
 - **Smart reserve:** stop SoC = floor + average overnight use (last N nights) + buffer, re-learned every morning
 - **Tariffs:** any number of time-of-use buy and sell periods; import them from a Victorian Energy Fact Sheet PDF
-- **Remote (optional):** control it from your phone via Firebase, with Google sign-in; no ports opened
+- **Remote (optional):** a phone page via Firebase with Google sign-in and no ports opened. It shows a live house
+  picture, a Tonight projection, usage and money, and has controls. You can share view-only access with mates.
+- **Updates:** checks GitHub for new versions; update from the dashboard or phone, or let it update itself
 
 > **Use at your own risk.** This writes to your inverter's control registers. Set a minimum SoC in iSolarCloud
 > as a hardware floor first. Register map is from
@@ -27,46 +29,76 @@ enough back for the house overnight, learned from your own usage.
 - On start-up, outside the export window, it puts the inverter back in self-consumption.
 - At the end of the window it keeps re-sending self-consumption until the inverter confirms.
 - Lost contact or any error: falls back to self-consumption.
-- App closed, crashed or killed, or the PC shuts down / restarts / signs out: the inverter is put back in
-  self-consumption (not possible on a power cut or network drop, so keep the inverter's own minimum SoC set).
+- App closed, crashed or killed, or the computer shuts down / restarts (Windows Update restarts included, via a
+  shutdown script): the inverter is put back in self-consumption. Not possible on a power cut, crash or network
+  drop, so keep the inverter's own minimum SoC set.
 - Manual modes are timed and revert to Auto; overrides are cleared on restart.
 - Every command is logged.
 
-## Setup (Windows; also runs on a Raspberry Pi)
+## Before you start
 
-1. Find your inverter / WiNet-S IP (router DHCP list; the WiNet-S often shows as `espressif`) and give it a DHCP
+- **Only one thing can control the battery.** Turn off battery control in any other app (e.g. Amber SmartShift,
+  a VPP) first, or they will fight Sundown, and take over whenever Sundown is offline.
+- **VPNs:** a VPN on the computer running Sundown can block its access to your home network (the inverter).
+  Allow LAN connections in the VPN's settings (e.g. Proton VPN: "Allow LAN connections").
+
+## Setup on Windows
+
+1. Install [Git](https://git-scm.com/download/win) and Python 3.11+, then get the code:
+   ```
+   git clone https://github.com/ninetieskid88-sys/sundown.git
+   cd sundown
+   ```
+2. Find your inverter / WiNet-S IP (router DHCP list; the WiNet-S often shows as `espressif`) and give it a DHCP
    reservation. Modbus TCP is on port 502.
-2. Install Python 3.11+ and create the environment:
+3. Create the Python environment:
    ```
    python -m venv .venv
    .venv\Scripts\pip install -r requirements.txt
    ```
-3. Run it: `.venv\Scripts\python app.py` and open http://localhost:8000. First-run setup walks you through
+4. Run it: `.venv\Scripts\python app.py` and open http://localhost:8000. First-run setup walks you through
    the rest: it finds your inverter on the network (or type its IP), reads your battery, imports your tariffs
    and sets the export window. The inverter IP is saved in `config.json`; change it later in Control → Inverter.
-4. Optional checks from the command line: `.venv\Scripts\python sungrow_test.py 192.168.1.50` (read-only,
+5. Optional checks from the command line: `.venv\Scripts\python sungrow_test.py 192.168.1.50` (read-only,
    compare with iSolarCloud) and `write_test.py` (2-minute forced discharge that reverts by itself).
-5. Start with Windows and keep running (restarts on crash, disables sleep on mains power):
+6. Start it when you sign in to Windows and keep it running (restarts on crash, disables sleep on mains power):
    ```
    powershell -ExecutionPolicy Bypass -File install_autostart.ps1
    ```
-6. To use it from other devices on your Wi-Fi, set a password: `.venv\Scripts\python app.py --set-password`
+7. **Shutdown fail-safe** (do this before you switch control on). In PowerShell **as administrator**:
+   ```
+   powershell -ExecutionPolicy Bypass -File install_failsafe.ps1
+   ```
+   It registers a Windows shutdown script that puts the inverter back in self-consumption on every restart and
+   shutdown, and tests it. Every fail-safe run is written to `logsailsafe.log`.
+8. To use it from other devices on your Wi-Fi, set a password: `.venv\Scripts\python app.py --set-password`
 
 Automatic control stays off until you switch it on in **Control**. Light/dark mode, the setup and a quick tour
 are in Control → App.
 
-### Linux / Raspberry Pi
+## Setup on Linux / Raspberry Pi
 
 ```
+sudo apt install -y git
+git clone https://github.com/ninetieskid88-sys/sundown.git
 cd sundown
 bash install_linux.sh
 ```
-Installs everything and a `sundown` systemd service (starts at boot, restarts on crash), then open
-http://localhost:8000. Logs: `journalctl -u sundown -f`. Remove: `bash install_linux.sh remove`.
+Installs everything and a `sundown` systemd service: it starts at boot and restarts on crash. The fail-safe runs
+on every stop, crash and reboot. Then open http://localhost:8000. Logs: `journalctl -u sundown -f`.
+Remove: `bash install_linux.sh remove`. Moving from another computer? Copy `battery.db` and `config.json` across
+before the first start to keep your history.
+
+## Updates
+
+Installs made with `git clone` check GitHub every 6 hours. Control → App → Software (or Settings → Software on the
+phone page) shows the version, and has **Check for updates**, **Update now** and **Update by itself**. When it
+updates, the battery goes to self-use, the new code is pulled and the app restarts. It never updates while
+selling, in a manual mode, or within an hour of the export window. By hand: `git pull`, then restart the app.
 
 ## Remote access (optional)
 
-Each PC signs in to Firebase anonymously and only ever writes its own "site". It lists which Google accounts
+Each hub (the computer running Sundown) signs in to Firebase anonymously and only ever writes its own "site". It lists which Google accounts
 have full control and which can only view. Several households can safely share one Firebase project.
 
 The Firebase web config (apiKey, projectId…) is not a password: it only names the project, and is public in
@@ -108,7 +140,10 @@ They add their Google email under Full control, switch remote on, and use your r
 | `commands.py` | user commands shared by dashboard and remote |
 | `static/` | dashboard (Chart.js and Inter bundled, works offline) |
 | `remote/` | Firebase remote page + Firestore rules |
-| `run.pyw`, `install_autostart.ps1` | supervisor + Windows autostart |
+| `failsafe.py` | puts the inverter back in self-consumption (app exit, shutdown, crash) |
+| `updater.py` | update checks and self-update (git installs) |
+| `run.pyw`, `install_autostart.ps1`, `install_failsafe.ps1` | supervisor, Windows autostart, shutdown fail-safe |
+| `install_linux.sh` | Linux / Raspberry Pi service |
 
 Your data (`battery.db`), logs, `config.json`, `remote_config.json` and Firebase choice are git-ignored.
 
