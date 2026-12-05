@@ -1,0 +1,67 @@
+rules_version = '2';
+// Battery remote. Several households can share one Firebase project:
+//  - each PC signs in anonymously; its uid is its site id and it can only write sites/{its uid}
+//  - the PC lists which Google emails may control it (emails) or only view it (viewers);
+//    members = both lists, used by the remote page to find its sites
+//  - listed (verified) Google accounts can read that site; only `emails` can send commands
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isPC(site) { return signedIn() && request.auth.uid == site; }
+    function googleUser() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true;
+    }
+    function siteDoc(site) { return get(/databases/$(database)/documents/sites/$(site)).data; }
+    function canControl(site) {
+      return googleUser() && request.auth.token.email in siteDoc(site).emails;
+    }
+    function canView(site) {
+      return googleUser() && request.auth.token.email in siteDoc(site).members;
+    }
+
+    match /sites/{site} {
+      allow read: if isPC(site)
+        || (googleUser() && request.auth.token.email in resource.data.members);
+      allow create, update: if isPC(site)
+        && request.resource.data.emails is list
+        && request.resource.data.emails.size() <= 10
+        && request.resource.data.viewers is list
+        && request.resource.data.viewers.size() <= 20
+        && request.resource.data.members is list
+        && request.resource.data.members.size() <= 30;
+      allow delete: if isPC(site);
+
+      // Log tab data (overnight draw + action log), written by the PC while a remote page is open
+      match /log/{id} {
+        allow read: if isPC(site) || canView(site);
+        allow write: if isPC(site);
+      }
+
+      // chart data for the remote page (recent, profile, history, day_<date>), written by the PC
+      match /data/{id} {
+        allow read: if isPC(site) || canView(site);
+        allow write: if isPC(site);
+      }
+
+      match /commands/{id} {
+        allow read: if isPC(site) || canView(site);
+        // viewers may only ask for data ('refresh' = live mode, 'day' = a past day); full-control accounts send the rest
+        allow create: if ((canControl(site) && request.resource.data.type in ['control', 'override', 'tonight', 'export', 'share', 'update', 'refresh', 'day'])
+            || (canView(site) && request.resource.data.type in ['refresh', 'day']))
+          && request.resource.data.keys().hasOnly(['type', 'params', 'created', 'status', 'by'])
+          && request.resource.data.params is map
+          && request.resource.data.status == 'new'
+          && request.resource.data.created == request.time
+          && request.resource.data.by == request.auth.token.email;
+        allow update: if isPC(site)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'msg', 'done']);
+        allow delete: if isPC(site);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

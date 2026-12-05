@@ -1,0 +1,19 @@
+# local data / secrets - never commit
+.venv/
+__pycache__/
+*.pyc
+battery.db*
+logs/
+*.log
+secrets/
+config.json
+CLAUDE.md
+.claude/
+mockups/
+# Firebase project choice + deploy cache (each person uses their own project)
+remote_config.json
+remote/.firebaserc
+remote/.firebase/
+remote/public/static/
+sundown-share.zip
+remote/public/version.json

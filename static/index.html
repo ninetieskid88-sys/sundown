@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#F5F6F8">
+<title>Sundown</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Sundown">
+<script>/* set the theme before first paint so dark mode doesn't flash white */
+(function(){var p=localStorage.getItem('theme')||'auto',d=p==='dark'||(p==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light'})();</script>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div>
+      <div class="when"><span class="brand"><img src="/static/icon.svg" alt="">Sundown</span><span id="clock">–</span></div>
+      <h1 id="title">Home</h1>
+    </div>
+    <div class="status" id="status"><span class="sdot"></span><span id="statusText">Connecting</span></div>
+  </header>
+  <div class="banner" id="banner" hidden></div>
+
+  <!-- ================= HOME ================= -->
+  <section id="tab-home" class="tab">
+    <div class="card">
+      <div class="lbl">Net today <span class="hint">(export − import − supply)</span></div>
+      <div class="hero" id="h-earned">–</div>
+      <div class="sub" id="h-net">&nbsp;</div>
+      <div class="pair">
+        <div class="tile tblue"><div class="tl">Exported</div><div class="tv" id="h-exp">–</div></div>
+        <div class="tile torange"><div class="tl">Imported</div><div class="tv" id="h-imp">–</div></div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="card sm"><div class="lbl">Solar</div><div class="big" id="h-pv">–</div><div class="sub" id="h-pvsub">&nbsp;</div></div>
+      <div class="card sm"><div class="lbl">House using</div><div class="big" id="h-load">–</div><div class="sub">&nbsp;</div></div>
+      <div class="card sm"><div class="lbl">Grid</div><div class="big" id="h-grid">–</div><div class="sub" id="h-gridsub">&nbsp;</div></div>
+      <div class="card sm"><div class="lbl">Battery</div><div class="big" id="h-bat">–</div><div class="sub" id="h-batsub">&nbsp;</div></div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Battery</div>
+      <div class="big xl" id="h-soc">–</div>
+      <div class="sub" id="h-kwh">&nbsp;</div>
+      <div class="sbar"><div class="sfill" id="h-fill"></div><div class="smark" id="h-mark"><span id="h-markl">Stop 20%</span></div></div>
+      <div class="sub" id="h-avail" style="margin-top:22px">&nbsp;</div>
+    </div>
+
+    <div class="card">
+      <div class="lbl" id="t-title">Tonight's export</div>
+      <div class="big" id="t-main">–</div>
+      <div class="sub" id="t-sub">&nbsp;</div>
+      <div class="xtra">
+        <div class="row"><span class="lbl">Keep extra tonight</span><span class="xval" id="x-val">–</span></div>
+        <input type="range" id="x-range" min="0" max="80" step="1" value="0" aria-label="Keep extra in the battery tonight">
+        <div class="sub" id="x-note">&nbsp;</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="lbl">Overnight house use <span class="hint" id="o-hours">(9 pm–7 am)</span></span><span><a class="link" href="#log" data-go="log">Log</a> · <a class="link" href="#control" data-go="control" data-scroll="reserve">Reserve</a></span></div>
+      <div class="pair">
+        <div class="tile"><div class="tl">Last night</div><div class="tv" id="o-last">–</div></div>
+        <div class="tile"><div class="tl" id="o-avgl">Average</div><div class="tv" id="o-avg">–</div></div>
+      </div>
+      <div class="sub" id="o-sug" style="margin-top:10px">&nbsp;</div>
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="lbl">Today · power</span><span class="sub">kW</span></div>
+      <div class="chart"><canvas id="c-today"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="row"><span class="lbl">Today · battery level</span><span class="sub">% · kWh</span></div>
+      <div class="chart short"><canvas id="c-todaysoc"></canvas></div>
+    </div>
+  </section>
+
+  <!-- ================= ENERGY ================= -->
+  <section id="tab-energy" class="tab" hidden>
+    <div class="seg" id="e-unit">
+      <button data-v="kwh" class="on">kWh</button><button data-v="usd">$ Cost</button>
+    </div>
+    <div class="pills" id="e-period"></div>
+    <div class="nav"><button id="e-prev">‹</button><span id="e-label">–</span><button id="e-next">›</button></div>
+    <div class="custom" id="e-custom" hidden>
+      <input type="date" id="e-from"> <span>to</span> <input type="date" id="e-to"> <button id="e-go" class="btn">Show</button>
+    </div>
+    <div class="g2" id="e-tiles"></div>
+    <div class="card">
+      <div class="row"><span class="lbl" id="e-ctitle">–</span><span class="sub" id="e-cunit"></span></div>
+      <div class="chart"><canvas id="c-energy"></canvas></div>
+    </div>
+    <div class="card" id="e-powercard" hidden>
+      <div class="row"><span class="lbl">Power</span><span class="sub">kW</span></div>
+      <div class="chart"><canvas id="c-epower"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="lbl" id="e-billtitle">Grid bill</div>
+      <div class="bill" id="e-bill"></div>
+    </div>
+    <div class="card">
+      <div class="lbl">Solar &amp; battery</div>
+      <div class="bill" id="e-more"></div>
+    </div>
+  </section>
+
+  <!-- ================= EARNINGS ================= -->
+  <section id="tab-earnings" class="tab" hidden>
+    <div class="card">
+      <div class="row"><span class="lbl">Your tariffs</span><a class="link" href="#control" data-go="control" data-scroll="tariffs">Edit</a></div>
+      <div class="bill" id="r-rates"></div>
+    </div>
+    <div class="pills" id="n-period"></div>
+    <div class="nav"><button id="n-prev">‹</button><span id="n-label">–</span><button id="n-next">›</button></div>
+    <div class="custom" id="n-custom" hidden>
+      <input type="date" id="n-from"> <span>to</span> <input type="date" id="n-to"> <button id="n-go" class="btn">Show</button>
+    </div>
+    <div class="card">
+      <div class="lbl" id="n-herol">Earned in export window</div>
+      <div class="hero" id="n-hero">–</div>
+      <div class="pair">
+        <div class="tile tblue"><div class="tl">Exported</div><div class="tv" id="n-kwh">–</div></div>
+        <div class="tile"><div class="tl">Average night</div><div class="tv" id="n-avg">–</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row"><span class="lbl">Each night</span><span class="sub">$ earned in window</span></div>
+      <div class="chart"><canvas id="c-nightly"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="lbl">Nights</div>
+      <table class="tbl" id="n-table"></table>
+    </div>
+  </section>
+
+  <!-- ================= CONTROL ================= -->
+  <section id="tab-control" class="tab" hidden>
+    <div class="card">
+      <div class="row">
+        <div><div class="lbl">Automatic control</div><div class="big" id="k-state">–</div></div>
+        <button class="switch" id="k-switch" aria-label="Automatic control on/off"><span></span></button>
+      </div>
+      <div class="kv" id="k-info"></div>
+    </div>
+
+    <div class="card" id="k-modes">
+      <div class="lbl">Mode</div>
+      <div class="seg five" id="k-seg"></div>
+      <div class="sub" id="k-desc" style="margin-top:10px">&nbsp;</div>
+      <div id="k-durwrap">
+        <div class="pills" id="k-dur" style="margin-top:12px"></div>
+        <button class="btn wide blue" id="k-start">–</button>
+        <div class="sub center" id="k-durnote">Goes back to Auto by itself when the time's up.</div>
+      </div>
+      <div class="ovr" id="k-ovr" hidden></div>
+    </div>
+
+    <button class="btn wide kill" id="k-kill">Stop · back to self-use</button>
+
+    <div class="card" id="reserve">
+      <div class="lbl">Overnight reserve</div>
+      <div class="sub" style="margin-top:4px">How much battery to keep after the export window for the house overnight.</div>
+      <div class="seg" id="rv-mode" style="margin-top:12px"><button data-v="fixed">Fixed stop SoC</button><button data-v="smart">Smart · learned</button></div>
+      <div class="rvstat" id="rv-status"></div>
+      <div class="form">
+        <label>Average of last (nights)<input type="number" id="rv-learn_nights" min="1" max="30"></label>
+        <label>Buffer on top (kWh)<input type="number" id="rv-reserve_buffer_kwh" step="0.1" min="0" max="20"></label>
+        <label>Overnight ends at<input type="time" id="rv-reserve_until"></label>
+        <label>Fixed stop SoC (%)<input type="number" id="rv-stop_soc" min="5" max="100"></label>
+      </div>
+      <label class="check" id="rv-autowrap"><input type="checkbox" id="rv-learn_then_auto"><span>Turn on automatic control by itself once learning is done (switches to Smart)</span></label>
+      <div class="formfoot" style="margin-top:12px"><span class="sub" id="rv-msg"></span><button class="btn blue" id="rv-save">Save reserve</button></div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Control settings</div>
+      <form id="s-form" class="form">
+        <label>Export window start<input type="time" name="window_start" step="60"></label>
+        <label>Export window end<input type="time" name="window_end" step="60"></label>
+        <label>Stop SoC (%)<input type="number" name="stop_soc" min="5" max="100"></label>
+        <label>Floor SoC (%, = iSolarCloud)<input type="number" name="floor_soc" min="5" max="100"></label>
+        <label>Max power (W)<input type="number" name="max_power" min="100" max="10000" step="100"></label>
+        <label>Battery size (kWh)<input type="number" name="battery_kwh" step="0.1"></label>
+        <div class="formfoot"><span class="sub" id="s-msg"></span><button class="btn blue" type="submit">Save</button></div>
+      </form>
+    </div>
+
+
+    <div class="card" id="invcard">
+      <div class="lbl">Inverter</div>
+      <div class="sub" style="margin-top:4px">The Sungrow WiNet-S dongle on your Wi-Fi (Modbus TCP, port 502).</div>
+      <div id="iv-box"></div>
+    </div>
+
+    <div class="card" id="tariffs">
+      <div class="row"><span class="lbl">Tariffs</span><span class="sub" id="tf-plan"></span></div>
+      <div class="imp">
+        <div class="thead">Import from fact sheet</div>
+        <div class="sub">Upload your retailer's Energy Fact Sheet (PDF) or paste the plan's rates. You check it before anything changes.</div>
+        <div class="improw"><input type="file" id="im-file" accept=".pdf,.txt,application/pdf,text/plain"><button class="btn sm" id="im-clear" title="Clear file" hidden>✕</button><button class="btn sm blue" id="im-read">Read</button></div>
+        <details><summary class="sub">or paste text</summary><textarea id="im-text" rows="6" placeholder="e.g.&#10;Supply charge 138.05 c/day&#10;3pm - 9pm 39.50c/kWh&#10;9pm - 3pm 22.64c/kWh&#10;Feed-in 5pm - 9pm 25.5c/kWh&#10;Feed-in other times 3c/kWh"></textarea></details>
+        <div id="im-preview" hidden></div>
+      </div>
+      <div class="tsec">
+        <div class="thead blue">Sell · feed-in</div>
+        <div id="tf-export"></div>
+        <button class="btn add" data-add="export_tariffs">+ Add sell period</button>
+        <label class="tdef">All other times (c/kWh)<input type="number" step="any" id="tf-export_default"></label>
+      </div>
+      <div class="tsec">
+        <div class="thead orange">Buy · import</div>
+        <div id="tf-import"></div>
+        <button class="btn add" data-add="import_tariffs">+ Add buy period</button>
+        <label class="tdef">All other times (c/kWh)<input type="number" step="any" id="tf-import_default"></label>
+      </div>
+      <div class="tsec">
+        <label class="tdef">Daily supply charge ($/day)<input type="number" step="any" id="tf-supply_daily"></label>
+      </div>
+      <div class="sub" style="margin-top:10px">Prices in cents per kWh. Periods can't overlap. A period can run past midnight, e.g. 10 pm–7 am.</div>
+      <div class="formfoot" style="margin-top:12px"><span class="sub" id="tf-msg"></span><button class="btn blue" id="tf-save">Save tariffs</button></div>
+    </div>
+
+    <div class="card" id="remotecard">
+      <div class="row">
+        <div><div class="lbl">Remote access</div><div class="sub">Use it from your phone when you're away (free, via Firebase).</div></div>
+        <button class="switch" id="ra-switch" aria-label="Remote access on/off"><span></span></button>
+      </div>
+      <div class="rvstat" id="ra-status"></div>
+      <div class="form">
+        <label>Battery name<input id="ra-site_name" maxlength="40"></label>
+        <label>Your name<input id="ra-owner_name" maxlength="24"></label>
+      </div>
+      <div class="people">
+        <div class="phead"><span class="lbl">Full control</span><span class="hint">see everything, change modes</span></div>
+        <div class="plist" id="ra-list-emails"></div>
+        <form class="padd" data-list="emails"><input type="email" placeholder="Google email" autocomplete="off" aria-label="Add an email with full control"><button class="btn sm">Add</button></form>
+        <div class="phead"><span class="lbl">View only</span><span class="hint">see everything, can't change anything</span></div>
+        <div class="plist" id="ra-list-viewers"></div>
+        <form class="padd" data-list="viewers"><input type="email" placeholder="Google email" autocomplete="off" aria-label="Add a view-only email"><button class="btn sm">Add</button></form>
+        <div class="sub err" id="ra-pmsg"></div>
+      </div>
+      <details class="cfg"><summary class="sub">Firebase config <span id="ra-proj"></span></summary>
+        <div class="sub" id="ra-cfgnote" style="margin:8px 0"></div>
+        <textarea id="ra-config" rows="6" placeholder="Only if you run your own Firebase project: paste its firebaseConfig { apiKey: …, projectId: … }"></textarea>
+      </details>
+      <div class="formfoot" style="margin-top:12px"><span class="sub" id="ra-msg"></span><button class="btn blue" id="ra-save">Save</button></div>
+    </div>
+
+    <div class="card" id="appcard">
+      <div class="lbl">App</div>
+      <div class="row" style="margin-top:12px"><span class="apl">Appearance</span>
+        <div class="seg mini wide" id="y-theme"><button data-v="auto">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div></div>
+      <div class="row" style="margin-top:12px"><span class="apl">Setup</span>
+        <div class="xbtns"><button class="btn sm" id="y-tour">Quick tour</button><button class="btn sm" id="y-setup">Run setup</button></div></div>
+      <div class="row" style="margin-top:12px"><span class="apl">Software</span>
+        <div class="xbtns"><button class="btn sm" id="u-check">Check for updates</button><button class="btn sm blue" id="u-now" hidden>Update now</button></div></div>
+      <div class="sub" id="u-msg" style="margin-top:6px"></div>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="u-auto"><span>Update by itself (never while selling, in a manual mode, or within an hour of the export window)</span></label>
+    </div>
+
+    <div class="card">
+      <div class="lbl">System</div>
+      <div class="kv" id="y-info"></div>
+    </div>
+  </section>
+
+  <!-- ================= LOG ================= -->
+  <section id="tab-log" class="tab" hidden>
+    <div class="card" id="nightlog">
+      <div class="row"><span class="lbl">Overnight draw <span class="hint" id="ol-hours"></span></span><span class="sub">Last 30 nights</span></div>
+      <div class="trio">
+        <div class="tile"><div class="tl">Last night</div><div class="tv" id="ol-last">–</div></div>
+        <div class="tile"><div class="tl" id="ol-runl">Running avg</div><div class="tv" id="ol-run">–</div></div>
+        <div class="tile"><div class="tl" id="ol-avgl">30-night avg</div><div class="tv" id="ol-avg">–</div></div>
+      </div>
+      <div class="sub" id="ol-range" style="margin-top:10px">&nbsp;</div>
+      <div class="chart short"><canvas id="c-overnight"></canvas></div>
+      <div class="nightday" id="ol-day" hidden>
+        <div class="nav"><button id="ol-prev" aria-label="Earlier night">‹</button><span id="ol-dlabel">–</span><button id="ol-next" aria-label="Later night">›</button></div>
+        <div class="kv" id="ol-dkv"></div>
+        <div class="chart short"><canvas id="c-night"></canvas></div>
+      </div>
+      <table class="tbl nights" id="ol-table"></table>
+    </div>
+    <div class="card">
+      <div class="lbl">Export sessions <span class="hint">(forced discharge on → off)</span></div>
+      <div id="l-sessions" class="sessions"></div>
+    </div>
+    <div class="pills" id="l-filter"></div>
+    <div id="l-list"></div>
+    <button class="btn wide" id="l-more">Load more</button>
+  </section>
+</div>
+
+<nav class="tabs" id="tabs">
+  <a href="#home" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="#energy" data-tab="energy"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Energy</a>
+  <a href="#earnings" data-tab="earnings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2c-1.4 0-2.5-.5-3-1.5M12 6v2M12 16v2"/></svg>Earnings</a>
+  <a href="#control" data-tab="control"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Control</a>
+  <a href="#log" data-tab="log"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Log</a>
+</nav>
+<!-- first-run setup -->
+<div class="ob" id="ob" hidden role="dialog" aria-modal="true" aria-labelledby="ob-h">
+  <div class="obcard">
+    <div class="obtop"><div class="obdots" id="ob-dots"></div><button class="obx" id="ob-skip">Skip setup</button></div>
+    <div class="obbody" id="ob-body"></div>
+    <div class="obfoot"><button class="btn" id="ob-back">Back</button><button class="btn blue" id="ob-next">Next</button></div>
+  </div>
+</div>
+
+<!-- quick tour -->
+<div class="tour" id="tour" hidden>
+  <div class="tring" id="tour-ring"></div>
+  <div class="tcard" role="dialog" aria-live="polite" aria-labelledby="tour-h">
+    <div class="sub" id="tour-n"></div>
+    <h3 id="tour-h"></h3>
+    <p id="tour-p"></p>
+    <div class="tacts"><button class="obx" id="tour-x">Close</button><span style="flex:1"></span><button class="btn sm" id="tour-back">Back</button><button class="btn sm blue" id="tour-next">Next</button></div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
