@@ -70,7 +70,7 @@ enough back for the house overnight, learned from your own usage.
    powershell -ExecutionPolicy Bypass -File install_failsafe.ps1
    ```
    It registers a Windows shutdown script that puts the inverter back in self-consumption on every restart and
-   shutdown, and tests it. Every fail-safe run is written to `logsailsafe.log`.
+   shutdown, and tests it. Every fail-safe run is written to `logs\failsafe.log`.
 8. To use it from other devices on your Wi-Fi, set a password: `.venv\Scripts\python app.py --set-password`
 
 Automatic control stays off until you switch it on in **Control**. Light/dark mode, the setup and a quick tour
