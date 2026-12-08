@@ -352,6 +352,7 @@ class RemoteLink:
             "reading": st["reading"], "error": st["error"], "target": st["target"], "confirmed": st["confirmed"],
             "control_enabled": st["control_enabled"], "override": st["override"], "in_window": st["in_window"],
             "reserve": st["reserve"],
+            "tonight_chart": self.tonight_chart(s, st),     # worked out here; the page only draws it
             "today": {k: round(float(t[k]), 4) for k in ("exp", "imp", "exp_usd", "imp_usd", "pv", "load", "supply_usd", "net_usd")},
             "tonight": {k: n.get(k) for k in ("kwh", "usd", "soc_start", "soc_end")},
             "settings": {k: s[k] for k in ("window_start", "window_end", "battery_kwh", "floor_soc", "stop_soc",
@@ -432,8 +433,22 @@ class RemoteLink:
         b = time.time()
         self.put("recent", self.series(stats.power(self.db, b - 31 * 3600, b + 60, 300)))
 
+    def profiles(self):
+        """House load per half hour over 7/30/90/180/365 days, refreshed hourly."""
+        if time.time() - getattr(self, "_prof_ts", 0) > 3600:
+            self._prof = {f"d{n}": stats.load_profile(self.db, n) for n in PROFILE_DAYS}
+            self._prof_ts = time.time()
+        return self._prof
+
+    def tonight_chart(self, s, st):
+        try:
+            return stats.tonight(self.db, s, st, self.profiles())
+        except Exception as e:      # never let the chart stop the status push
+            print(f"[remote] tonight chart failed: {e!r}", flush=True)
+            return None
+
     def push_profile(self):
-        self.put("profile", {f"d{n}": stats.load_profile(self.db, n) for n in PROFILE_DAYS})
+        self.put("profile", self.profiles())
 
     def push_history(self):
         """Daily totals for the last 400 days (Usage week/month/year, Money) + export-window results per day."""

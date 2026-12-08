@@ -308,3 +308,157 @@ def load_profile(db, days):
 def day_bounds(t=None):
     d = datetime.fromtimestamp(t or time.time()).replace(hour=0, minute=0, second=0, microsecond=0)
     return d.timestamp(), (d + timedelta(days=1)).timestamp()
+
+
+# ---------- Tonight chart (worked out here; the remote page only draws it) ----------
+SLOT = 1800          # 30 min
+BAT_KW = 10.0        # the inverter's own battery limit: self-consumption isn't capped by the export/charge power
+
+
+def _hm(t):
+    return datetime.fromtimestamp(t).strftime("%H:%M")
+
+
+def _slot(t):
+    d = datetime.fromtimestamp(t)
+    return d.hour * 2 + (1 if d.minute >= 30 else 0)
+
+
+def tonight(db, s, st, profiles, now=None):
+    """Noon -> reserve_until in 30-min slots: what happened so far (from the readings) and what is expected from
+    now on, simulated from the live SoC with the house's average load per half hour over 7/30/90/180/365 days.
+    Same rules as the controller: export window -> forced discharge to the stop SoC, overrides, else
+    self-consumption down to min SoC, then grid import."""
+    now = now or time.time()
+    r = st.get("reading")
+    if not r:
+        return None
+    ru = s["reserve_until"]
+    ns, _ = night_hours(s)
+    nd = datetime.fromtimestamp(now)
+    base = nd - timedelta(days=1) if now < at(nd, ru) else nd     # before 7 am it's last night's
+    start, end = at(base, "12:00"), at(base + timedelta(days=1), ru)
+    if now < start:
+        start = math.floor(now / SLOT) * SLOT
+    slots = []
+    t = start
+    while t <= end + 1:
+        slots.append(t)
+        t += SLOT
+    n = len(slots)
+    now_f = (now - slots[0]) / SLOT
+    now_i = min(n - 1, max(0, math.floor(now_f)))
+    # actual: 5-min rows averaged into the slots
+    acc = [{"n": 0, "load": 0.0, "exp": 0.0, "imp": 0.0, "soc": None} for _ in slots]
+    sold_k = sold_usd = night_a = 0.0
+    rows = power(db, slots[0], now + 1, 300)
+    win_day = base if at(base, s["window_start"]) >= slots[0] - 1 else base + timedelta(days=1)
+    for x in rows:
+        if x["load"] is None:
+            continue
+        k = math.floor((x["t"] - slots[0]) / SLOT)
+        if 0 <= k < n:
+            a = acc[k]
+            a["n"] += 1
+            a["load"] += x["load"]
+            a["exp"] += max(x["grid"] or 0, 0)
+            a["imp"] += max(-(x["grid"] or 0), 0)
+            a["soc"] = x["soc"]
+        d, hm = datetime.fromtimestamp(x["t"]), _hm(x["t"])
+        e = max(x["grid"] or 0, 0) * 300 / 3.6e6
+        if s["window_start"] <= hm < s["window_end"] and d.date() == win_day.date():
+            sold_k += e
+            sold_usd += e * rate_at(x["t"], s["export_tariffs"], s["export_default"])
+        if (hm >= ns and d.date() == base.date()) or (hm < ru and d.date() > base.date()):
+            night_a += x["load"] * 300 / 3.6e6
+    actual = [None] * n
+    for k, a in enumerate(acc):
+        if a["n"] and k <= now_i:
+            actual[k] = [round(a["load"] / a["n"] / 1000, 3), round(a["exp"] / a["n"] / 1000, 3),
+                         round(a["imp"] / a["n"] / 1000, 3), a["soc"]]
+    cols = lambda rows: {f: [x[j] if x else None for x in rows] for j, f in enumerate(("load", "exp", "imp", "soc"))}
+    live = [round(r["load"] / 1000, 3), round(max(r["grid"], 0) / 1000, 3), round(max(-r["grid"], 0) / 1000, 3), r["soc"]]
+    if actual[now_i] is None:
+        actual[now_i] = live
+    # projection, once per averaging period
+    C = float(s["battery_kwh"])
+    max_p = (s["max_power"] or 5000) / 1000
+    ch_p = (s.get("charge_power") or s["max_power"] or 5000) / 1000
+    floor_k = float(s["floor_soc"]) / 100 * C
+    stop = (st.get("reserve") or {}).get("stop")
+    stop_k = float(stop if stop is not None else s["stop_soc"]) / 100 * C
+    ov, ctl, ex = st.get("override"), st.get("control_enabled"), s.get("export_enabled", True)
+    proj = {}
+    for key, prof in profiles.items():
+        if not prof or all(v is None for v in prof["load"]):
+            continue
+        known = [v for v in prof["load"] if v is not None]
+        avg = sum(known) / len(known)
+        soc = r["soc"] / 100 * C
+        pj = [None] * n
+        pj[now_i] = live
+        to_sell = to_sell_usd = grid_k = grid_usd = night_p = 0.0
+        runs_out = None
+        for k in range(now_i, n - 1):
+            t0, t1 = max(now, slots[k]), slots[k + 1]
+            dt = (t1 - t0) / 3600
+            if dt <= 0:
+                continue
+            i, hm = _slot(t0), _hm(t0)
+            load = (prof["load"][i] if prof["load"][i] is not None else avg) / 1000
+            pv = (prof["pv"][i] or 0) / 1000
+            mode = "self"
+            if ctl:
+                if ov and (not ov.get("until") or ov["until"] > t0):
+                    mode = ov["mode"] if ov["mode"] in ("sell", "hold", "charge") else "self"
+                elif ex and s["window_start"] <= hm < s["window_end"]:
+                    mode = "sell"
+            exp = imp = 0.0
+            if mode == "sell" and soc > stop_k + 0.01:
+                out = min(max_p, (soc - stop_k) / dt)
+                soc -= out * dt
+                net = out + pv - load
+                exp, imp = (net, 0.0) if net >= 0 else (0.0, -net)
+            elif mode == "charge":
+                inn = min(ch_p, (C - soc) / dt)
+                soc += inn * dt
+                imp = inn + load - pv
+                if imp < 0:
+                    exp, imp = -imp, 0.0
+            elif mode == "hold":
+                net = pv - load
+                exp, imp = (net, 0.0) if net >= 0 else (0.0, -net)
+            else:
+                net = pv - load
+                if net >= 0:
+                    c = min(net, BAT_KW, (C - soc) / dt)
+                    soc += c * dt
+                    exp = net - c
+                else:
+                    dis = min(-net, BAT_KW, max(0.0, soc - floor_k) / dt)
+                    soc -= dis * dt
+                    imp = -net - dis
+            in_win = s["window_start"] <= hm < s["window_end"]
+            if in_win:
+                to_sell += exp * dt
+                to_sell_usd += exp * dt * rate_at(t0, s["export_tariffs"], s["export_default"])
+            if hm >= ns or hm < ru:
+                night_p += load * dt
+            if imp > 0.02:
+                grid_k += imp * dt
+                grid_usd += imp * dt * rate_at(t0, s["import_tariffs"], s["import_default"])
+                if runs_out is None and not in_win and mode == "self":
+                    runs_out = t0
+            pj[k + 1] = [round(load, 3), round(exp, 3), round(imp, 3), round(soc / C * 100, 1)]
+        proj[key] = {**cols(pj), "days": prof["days"],
+                     "sum": {"to_sell": round(to_sell, 2), "to_sell_usd": round(to_sell_usd, 2),
+                             "grid_kwh": round(grid_k, 2), "grid_usd": round(grid_usd, 2), "runs_out": runs_out,
+                             "night_kwh": round(night_a + night_p, 2), "end_soc": round(soc / C * 100, 1),
+                             "spare_kwh": round(soc - floor_k, 2)}}
+    wd = win_day.replace(hour=0, minute=0, second=0, microsecond=0)
+    fi = lambda hm: (at(wd, hm) - slots[0]) / SLOT
+    return {"t0": slots[0], "n": n, "now_f": round(now_f, 3), "now_ts": now,
+            "actual": cols(actual), "proj": proj, "sold_kwh": round(sold_k, 2), "sold_usd": round(sold_usd, 2),
+            "window": {"from": fi(s["window_start"]), "to": fi(s["window_end"]),
+                       "end_ts": at(wd, s["window_end"])} if ex else None,
+            "night_from": ns, "night_until": ru}
