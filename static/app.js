@@ -884,7 +884,8 @@ function modForm(m) {
 function renderModules() {
   if (!MOD.list.length) { set('mod-list', '<div class="sub" style="margin-top:10px">No add-ons installed. Add-on files go in <b>modules_local/</b>.</div>'); return; }
   set('mod-list', MOD.list.map(m => {
-    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.status && m.status.text ? esc(m.status.text) + (m.status.temps && m.status.temps.length ? `<br><span class="sub">${m.status.temps.map(esc).join(' · ')}</span>` : '') : (m.enabled ? 'Starting' : 'Off');
+    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.status && m.status.text ? esc(m.status.text) + (m.status.temps && m.status.temps.length ? `<br><span class="sub">${m.status.temps.map(esc).join(' · ')}</span>` : '')
+      + (m.status.use ? `<br><span class="sub">${esc(m.status.use)}</span>` : '') : (m.enabled ? 'Starting' : 'Off');
     const open = MOD.open[m.id];
     return `<div class="mod" data-mod="${esc(m.id)}">
       <div class="mhead"><div><div class="mname">${esc(m.name)}</div><div class="sub">${esc(m.description)}</div>

@@ -1,5 +1,5 @@
 /* Now tab: live picture, plain-English status, Tonight projection (actual up to now, projected after). */
-import {$, app, set, money, kwh, kwHtml, hhmm12, at, addDays, dur, cap, sellRate, buyRate, pref, pills, invStale, esc, tm} from './util.js';
+import {$, app, set, money, kwh, kwHtml, hhmm12, at, addDays, dur, cap, sellRate, buyRate, pref, pills, invStale, esc, tm, canControl} from './util.js';
 import {draw, opts, line, COL, kwFmt, hourTicks} from './charts.js';
 import {mountScene, updateScene} from './scene.js';
 
@@ -24,12 +24,17 @@ export function statusOf(S) {
   return ['self', who + ' · Self-use'];
 }
 
-/* add-on modules (aircon etc.): one status line each */
+/* add-on modules (aircon etc.): one status line each; tap opens its settings */
+$('n-mods').addEventListener('click', e => {
+  const b = e.target.closest('button.modrow'); if (!b) return;
+  sessionStorage.setItem('lastTab', 'now'); app.go('settings'); app.openModule(b.dataset.mod);
+});
 function renderMods(S) {
   const ms = (S.modules || []).filter(m => m.enabled !== false);
   $('n-mods').hidden = !ms.length; if (!ms.length) return;
-  set('n-mods', '<span class="h2">Devices</span>' + ms.map(m => `<div class="modrow"><b>${esc(m.name)}</b>
-    <span class="${m.error ? 'orange' : ''}">${esc(m.error || (m.status && m.status.text) || m.text || 'Starting')}</span></div>`).join(''));
+  const tap = app.SITE === app.mine && canControl();
+  set('n-mods', '<span class="h2">Devices</span>' + ms.map(m => `<${tap ? 'button type="button"' : 'div'} class="modrow${tap ? ' tap' : ''}" data-mod="${esc(m.id)}"><b>${esc(m.name)}</b>
+    <span class="${m.error ? 'orange' : ''}">${esc(m.error || (m.status && m.status.text) || m.text || 'Starting')}</span></${tap ? 'button' : 'div'}>`).join(''));
 }
 
 export function renderNow() {

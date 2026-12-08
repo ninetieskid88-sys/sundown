@@ -323,6 +323,10 @@ class Module:
         self.mcut = False        # we cut out a manual run (and it hasn't been off since)
         self.cut_at = 0          # when Sundown last turned the aircon off
         self.override_until = 0  # turned back on by hand after a cut-out: leave it alone until then
+        self.pre = []            # [(ts, load W)] while the aircon is off: the last 10 minutes
+        self.ac_base = None      # house load just before the aircon came on (its baseline for this run)
+        self.uses = None         # average use text for the device card
+        self.run = None          # this run's draw so far: {k, sum, n, t0, t1}, or {skip}
         self.night_info = None   # overnight battery check: spare kWh, house kWh, hours left, aircon kW
 
     # ---------- tablet ----------
@@ -518,20 +522,35 @@ class Module:
         return (row["soc"] or 0) >= 98 and (row["grid"] or 0) < 300
 
     def learn_tick(self, ctx, r, now):
-        """Each tick: update the house-without-aircon profile, or the aircon's own draw."""
+        """Each tick: update the house-without-aircon profile, or the aircon's own draw.
+        An inverter aircon's draw swings (hard pull-down, then it throttles back), so each run's draw is
+        averaged over the whole run: load - the house load in the 10 minutes before it came on. Finished
+        runs of 15 min+ are blended into the learned figure for that mode and outside temperature."""
         d = self.learnt(ctx)
+        self.uses = self.use_text(d, float(ctx.config["ac_watts"]))
         h = now.strftime("%H")
         on = self.info.get("state") == "on"
-        if not on and self.off_since and time.time() - self.off_since > 900:
+        t = time.time()
+        if not on:
+            self.end_run(d)
+            self.pre = [x for x in self.pre if t - x[0] <= 600] + [(t, r["load"])]
+        elif self.ac_base is None and not self.run:
+            loads = sorted(x[1] for x in self.pre if t - x[0] <= 900)
+            out = self.outside(now)
+            if len(loads) >= 3 and out is not None:
+                self.ac_base = loads[len(loads) // 2]
+                self.run = {"k": f"{self.info.get('mode')}:{int(out // 5) * 5}", "sum": 0.0, "n": 0, "t0": t}
+            else:
+                self.run = {"skip": True}      # came on before we saw the house without it: don't learn this run
+            self.pre = []
+        if not on and self.off_since and t - self.off_since > 900:
             b = d["base"].get(h)
             d["base"][h] = r["load"] if b is None else b + (r["load"] - b) * 0.02
-        elif on and self.on_since and time.time() - self.on_since > 900 and d["base"].get(h) is not None:
-            out = self.outside(now)
-            if out is not None:
-                k = f"{self.info.get('mode')}:{int(out // 5) * 5}"
-                draw = max(0, r["load"] - d["base"][h])
-                a = d["ac"].get(k)
-                d["ac"][k] = draw if a is None else a + (draw - a) * 0.05
+        elif on and self.run and not self.run.get("skip"):
+            if t - self.run["t0"] < 3 * 3600:      # longer runs: the house baseline has probably moved
+                self.run["sum"] += max(0, r["load"] - self.ac_base)
+                self.run["n"] += 1
+                self.run["t1"] = t
         # once a day: the panels' output per hour against the forecast sunshine
         today = now.strftime("%Y-%m-%d")
         if now.hour >= 21 and self.learned_day != today and self.wx.where:
@@ -656,6 +675,30 @@ class Module:
         if T["low_fc"] is not None and T["obs_min"] is not None:
             bits.append(f"Overnight low: BOM forecast {T['low_fc']:g}°, measured {T['obs_min']:g}°")
         return " · ".join(bits) or "Nothing to compare yet."
+
+    @staticmethod
+    def use_text(d, rated):
+        """Average aircon use per mode from finished runs, for the device card."""
+        out = []
+        for mode, word in (("cool", "Cooling"), ("heat", "Heating")):
+            ks = [k for k in d["ac"] if k.startswith(mode + ":") and d.get("ac_n", {}).get(k)]
+            n = sum(d["ac_n"][k] for k in ks)
+            if n:
+                avg = sum(d["ac"][k] * d["ac_n"][k] for k in ks) / n / 1000
+                out.append(f"{word} {avg:.1f} kWh/h ({n} run{'s' if n > 1 else ''})")
+            else:
+                out.append(f"{word} not measured yet ({rated / 1000:.1f} kWh/h assumed)")
+        return "Average use: " + " · ".join(out)
+
+    def end_run(self, d):
+        """The aircon went off: fold this run's average draw into what's learned."""
+        run, self.run, self.ac_base = self.run, None, None
+        if not run or run.get("skip") or not run["n"] or run.get("t1", 0) - run["t0"] < 900:
+            return
+        avg = run["sum"] / run["n"]
+        a = d["ac"].get(run["k"])
+        d["ac"][run["k"]] = round(avg if a is None else a + (avg - a) * 0.3, 1)
+        d.setdefault("ac_n", {})[run["k"]] = d.get("ac_n", {}).get(run["k"], 0) + 1
 
     def ac_draw(self, ctx, mode, out):
         d = self.learnt(ctx)
@@ -888,7 +931,7 @@ class Module:
                 return "cool", round(t * 2) / 2, (f"{src} forecast top {top:.0f}°, low {low:.0f}°{tail}. It needs to be "
                                                   f"{t0:.1f}° at sundown to stay under {hi:g}°"
                                                   + (f", so cooling to the {t:g}° limit" if t > t0 else ""))
-            return None, None, f"No aircon needed. {src} forecast top {top:.0f}°, low {low:.0f}°{tail}"
+            return self.inside_need(c, f"{src} forecast top {top:.0f}°, low {low:.0f}°{tail}")
         if top >= c["cool_outside"]:
             t, why = float(c["cool_temp"]), f"{src} forecast top {top:.0f}°"
             if low >= c["hot_night"]:
@@ -903,16 +946,30 @@ class Module:
             elif low >= c["cold_night"] + 6:
                 t, why = t - 1, why + f". Mild night ahead (low {low:.0f}°), so heating less"
             return "heat", max(10.0, min(30.0, t)), why
-        return None, None, f"No aircon needed. {src} forecast top {top:.0f}°, low {low:.0f}°"
+        return self.inside_need(c, f"{src} forecast top {top:.0f}°, low {low:.0f}°")
+
+    def inside_need(self, c, fc):
+        """The forecast doesn't call for the aircon: still cool / heat if it is warm / cold inside."""
+        inside = self.indoor(self.chosen_zones(c))
+        if inside is not None and inside > float(c["cool_temp"]) + 1:
+            return "cool", float(c["cool_temp"]), f"Inside is {inside:.1f}°, above the {c['cool_temp']:g}° cooling setpoint ({fc})"
+        if inside is not None and inside < float(c["heat_temp"]) - 1:
+            return "heat", float(c["heat_temp"]), f"Inside is {inside:.1f}°, below the {c['heat_temp']:g}° heating setpoint ({fc})"
+        return None, None, f"No aircon needed. {fc}" + (f". Inside {inside:.1f}°" if inside is not None else "")
 
     def battery_spare(self, ctx, r, now):
-        """kWh the battery can give the aircon tonight: above the stop level, after the house's usual use until
-        morning (learned profile) and the margin."""
+        """kWh the battery can give the aircon tonight: above min SoC, less anything still to be exported before
+        morning, after the house's usual use until morning (learned profile) and the margin."""
         c, s, d = ctx.config, ctx.settings, self.learnt(ctx)
         cap = float(s["battery_kwh"])
-        above = cap * (r["soc"] - ctx.stop_soc) / 100
+        above = cap * (r["soc"] - float(s["floor_soc"])) / 100
         rh, rm = map(int, s["reserve_until"].split(":"))
         end = (now + timedelta(days=1) if now.hour >= 12 else now).replace(hour=rh, minute=rm, second=0, microsecond=0)
+        wh, wm = map(int, s["window_start"].split(":"))
+        ws = now.replace(hour=wh, minute=wm, second=0, microsecond=0)
+        ws = ws if ws > now or ctx.in_window() else ws + timedelta(days=1)
+        if s.get("control_enabled") and s.get("export_enabled", True) and ws < end:
+            above -= cap * max(0.0, r["soc"] - ctx.stop_soc) / 100     # it will be exported first
         t, house = now, 0.0
         while t < end:
             nxt = min(t.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
@@ -953,8 +1010,11 @@ class Module:
         n = self.night_info
         until = ctx.settings["reserve_until"]
         hrs = max(0.0, n["spare"] / n["draw"]) if n["draw"] else 0
-        self.plan = {"mode": None, "why": f"Overnight: the battery can run the aircon for about {hrs:.1f} h of the "
-                                          f"{n['hours']:.1f} h until {until}, after the house's usual load."}
+        if hrs >= n["hours"]:
+            why = f"Battery covers the aircon and house until {until}."
+        else:
+            why = f"Battery covers the aircon until {(now + timedelta(hours=hrs)):%H:%M}."
+        self.plan = {"mode": None, "why": why}
         if n["spare"] <= 0:
             self.apply(ctx, "night", {"state": "off"},
                        f"Battery at {r['soc']:.0f}% only covers the house until {until} ({n['house']:.1f} kWh). "
@@ -969,8 +1029,8 @@ class Module:
         if (mode == "heat" and sp > target) or (mode == "cool" and sp < target):
             run = n["spare"] / n["draw"] if n["draw"] else 0
             self.apply(ctx, "night", {"setTemp": target},
-                       f"The battery can run the aircon for about {run:.1f} h, not until {until}. "
-                       f"Setpoint changed to {target:g}° to stretch it.")
+                       f"Battery covers the aircon until {(now + timedelta(hours=run)):%H:%M}. "
+                       f"Setpoint {'raised' if mode == 'cool' else 'lowered'} to {target:g}° to extend run time.")
 
     def topup_rule(self, ctx, r, now, window):
         """Evening: the house has drifted out of the night range -> a short run from the battery, if it can
@@ -1320,4 +1380,4 @@ class Module:
             bits.append(f"Outside {out:.1f}°")
         if self.test:
             bits.append("Test mode: the aircon is not being changed")
-        return {"text": " · ".join(bits), "temps": temps[:6], "ok": True}
+        return {"text": " · ".join(bits), "temps": temps[:6], "use": self.uses, "ok": True}

@@ -38,6 +38,7 @@ export function initSettings() {
     else if (b.dataset.act === 'back' && m) shareBack(m.data.owner_email);
     renderMateNew();
   };
+  $('ex-switch').onclick = () => app.send('export', {export_enabled: !(app.S && app.S.settings.export_enabled !== false)}, app.mine);
   $('out').onclick = e => { e.preventDefault(); app.signOut(); };
   $('mods').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.msec')) SEC[d.dataset.sec] = d.open; }, true);
   const editing = e => { if (e.target.closest('.pm-form, .flist, .locrow')) MODS.dirty = true; };
@@ -185,6 +186,12 @@ function modForm(m) {
     </details>`;
   }).join('');
 }
+app.openModule = id => openModule(id);
+/* open one module's settings (from a tap on the Now screen's Devices card) */
+export function openModule(id) {
+  MODS.open[id] = true; MODS.dirty = false; renderModules(true);
+  setTimeout(() => { const el = document.querySelector(`#mods [data-mod="${CSS.escape(id)}"]`); if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 60);
+}
 function renderModules(force) {
   const S = app.S, ms = (S && S.modules) || [], mine = app.SITE === app.mine && canControl();
   $('set-mods').hidden = !mine || !S; if ($('set-mods').hidden) return;
@@ -192,7 +199,8 @@ function renderModules(force) {
   if (!S.modules) { set('mods', '<div class="empty">The hub runs an older Sundown without modules. Update it first.</div>'); return; }
   if (!ms.length) { set('mods', '<div class="empty">No modules installed on the hub.</div>'); return; }
   set('mods', ms.map(m => {
-    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.enabled ? esc((m.status && m.status.text) || 'Starting') : 'Off';
+    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.enabled ? esc((m.status && m.status.text) || 'Starting')
+      + (m.status && m.status.use ? `<span class="pm-use">${esc(m.status.use)}</span>` : '') : 'Off';
     const open = MODS.open[m.id];
     return `<div class="pmod" data-mod="${esc(m.id)}">
       <div class="pm-head"><div class="mt"><b>${esc(m.name)}</b><span class="pm-desc">${esc(m.description || '')}</span>
@@ -304,7 +312,9 @@ async function invite(email) {
 /* ---------- export settings (window, stop SoC, power). Tariffs are not touched. ---------- */
 function renderExport() {
   const S = app.S; if (!S || !S.reserve) return;
-  const s = S.settings, rv = S.reserve;
+  const s = S.settings, rv = S.reserve, ex = s.export_enabled !== false;
+  $('ex-switch').classList.toggle('on', ex); $('ex-switch').setAttribute('aria-pressed', ex);
+  set('ex-sub', ex ? `On: forced discharge ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}, down to the stop SoC.` : 'Paused: Auto stays on, with self-consumption at all times. Nothing is exported from the battery.');
   const src = {smart: 'smart', learning: 'fixed while learning', fixed: 'fixed'}[rv.source] || rv.source;
   set('e-now', `Current: ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} · stop SoC ${socTxt(rv.stop)} (${src}) · ${(s.max_power / 1000).toFixed(1)} kW`);
   if (!E.dirty) {

@@ -15,10 +15,6 @@ export function initControl() {
     if (!on && !confirm('Turn on automatic control?\n\nThe hub will force-discharge the battery during the export window.')) return;
     app.send('control', {enabled: !on});
   };
-  $('ex-switch').onclick = () => {
-    const ex = !(app.S && app.S.settings.export_enabled === false);
-    app.send('export', {export_enabled: !ex});
-  };
   $('k-kill').onclick = () => app.send('control', {enabled: false});
   $('k-start').onclick = () => app.send('override', {mode: K.mode, minutes: K.dur});
   $('x-range').oninput = () => { X.dirty = true; renderControl(); };
@@ -39,8 +35,6 @@ export function renderControl() {
   $('k-switch').classList.toggle('on', on); $('k-switch').setAttribute('aria-pressed', on);
   set('k-state', on ? 'On' : 'Off');
   const ex = s.export_enabled !== false;
-  $('ex-switch').classList.toggle('on', ex); $('ex-switch').setAttribute('aria-pressed', ex);
-  set('ex-sub', ex ? `On: forced discharge ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}, down to the stop SoC.` : 'Paused: Auto stays on, with self-consumption at all times.');
   set('k-info', `${on ? `Export window ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}, self-consumption at other times` : 'Logging only. The inverter runs on its own settings.'}${S.confirmed === false ? ' · sending' : ''}`);
   if (!K.mode) K.mode = ov ? ov.mode : 'auto';
   $('k-seg').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.m === K.mode); b.disabled = !on; });

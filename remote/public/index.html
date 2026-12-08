@@ -167,12 +167,6 @@
         </div>
       </div>
       <div class="card">
-        <div class="row">
-          <div><span class="h2">Export</span><div class="sub" id="ex-sub" style="margin-top:4px">&nbsp;</div></div>
-          <button class="switch" id="ex-switch" aria-label="Export on/off"><span></span></button>
-        </div>
-      </div>
-      <div class="card">
         <span class="h2">Mode</span>
         <div class="seg five" id="k-seg" style="margin-top:10px"></div>
         <div class="sub" id="k-desc" style="margin-top:10px">&nbsp;</div>
@@ -212,6 +206,10 @@
       <div class="card" id="set-export">
         <span class="h2">Export and reserve</span>
         <div class="sub" id="e-now" style="margin-top:4px">&nbsp;</div>
+        <div class="exrow">
+          <div><div class="exh">Export</div><div class="sub" id="ex-sub">&nbsp;</div></div>
+          <button class="switch" id="ex-switch" aria-label="Export on/off"><span></span></button>
+        </div>
         <div class="form">
           <label>Export from<input type="time" id="e-ws"></label>
           <label>To<input type="time" id="e-we"></label>
