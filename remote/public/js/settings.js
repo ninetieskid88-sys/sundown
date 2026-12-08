@@ -1,4 +1,5 @@
 /* Settings (cog): export settings, Tonight-chart average, bell counting, mates, appearance, account. */
+import {draw, opts, line, COL} from './charts.js';
 import {$, app, set, esc, cents, hhmm12, at, socTxt, cap, sellRate, canControl, pref, pills, siteName, toast} from './util.js';
 
 const E = {dirty: false};
@@ -38,6 +39,8 @@ export function initSettings() {
     else if (b.dataset.act === 'back' && m) shareBack(m.data.owner_email);
     renderMateNew();
   };
+  $('mo-mode').onclick = e => { const v = e.target.dataset.v; if (v && app.S && v !== (app.S.settings.morning_mode || 'learned')) app.send('export', {morning_mode: v}, app.mine); };
+  $('e-ru').addEventListener('change', e => { if (e.target.value) app.send('export', {reserve_until: e.target.value}, app.mine); });
   $('ex-switch').onclick = () => app.send('export', {export_enabled: !(app.S && app.S.settings.export_enabled !== false)}, app.mine);
   $('out').onclick = e => { e.preventDefault(); app.signOut(); };
   $('mods').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.msec')) SEC[d.dataset.sec] = d.open; }, true);
@@ -79,7 +82,6 @@ export function renderSettings() {
   $('set-export').hidden = !ctl || !S;
   if (ctl && S) renderExport();
   pills($('set-avg'), [[7, '7 d'], [30, '30 d'], [90, '90 d'], [180, '180 d'], [365, '1 y']], pref('avgDays', '30'), v => { localStorage.setItem('avgDays', v); renderSettings(); });
-  set('set-night', S ? `Overnight period ${hhmm12((app.LOG && app.LOG.summary && app.LOG.summary.from) || (S.settings.window_end >= '12:00' ? S.settings.window_end : '21:00'))}–${hhmm12(S.settings.reserve_until || '07:00')} (set on the hub).` : '');
   $('set-countall').checked = pref('countAll', '0') === '1';
   pills($('set-theme'), [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], pref('theme', 'auto'), v => { localStorage.setItem('theme', v); applyTheme(); renderSettings(); app.render(); });
   set('set-who', esc(app.user ? app.user.email : ''));
@@ -328,7 +330,9 @@ function renderExport() {
     $('e-mode').value = s.reserve_mode === 'smart' ? 'smart' : 'fixed';
     $('e-stop').value = s.stop_soc; $('e-pw').value = (s.max_power / 1000).toFixed(1);
     $('e-cp').value = ((s.charge_power || s.max_power) / 1000).toFixed(1);
+    $('e-ru').value = s.reserve_until_fixed || s.reserve_until;
   }
+  renderMorning();
   const smart = $('e-mode').value === 'smart';
   $('e-stopwrap').hidden = smart;
   const ws = $('e-ws').value, we = $('e-we').value, stop = +$('e-stop').value, pw = +$('e-pw').value;
@@ -355,4 +359,27 @@ function saveExport() {
   app.send('export', {lower_floor: lower, window_start: $('e-ws').value, window_end: $('e-we').value,
     max_power: Math.round(+$('e-pw').value * 1000), charge_power: Math.round(+$('e-cp').value * 1000), stop: smart ? 'smart' : st});
   setTimeout(() => { E.dirty = false; renderExport(); }, 4000);
+}
+
+/* overnight period: when solar covers the load, learned on the hub (stats.morning); this only draws it */
+const minHm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+function renderMorning() {
+  const S = app.S, m = S && S.morning; if (!m) { $('mo-wrap').hidden = true; return; }
+  const s = S.settings, mode = s.morning_mode || 'learned', fixed = s.reserve_until_fixed || s.reserve_until;
+  $('mo-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+  set('mo-fixl', mode === 'fixed' ? 'Overnight period ends' : 'Fallback until learned');
+  set('mo-status', mode === 'fixed' ? `Overnight runs ${hhmm12(s.window_end)}–<b>${hhmm12(fixed)}</b> every day.`
+    : m.learned ? `Overnight ends at <b>${hhmm12(m.learned)}</b>: when solar has covered the load, averaged over the last ${m.n} mornings. Used for the smart stop SoC, the Tonight projection and add-ons.`
+    : `Learning: <b>${m.n} of ${m.need}</b> mornings logged. Using ${hhmm12(fixed)} until then.`);
+  $('mo-wrap').hidden = !m.days.length;
+  if (!m.days.length) return;
+  const c = COL(), fmt = v => hhmm12(minHm(v));
+  const ys = m.days.flatMap(x => [x.m, x.avg]);
+  const o = opts(fmt, {xticks: 5, ymin: Math.floor((Math.min(...ys) - 10) / 30) * 30, ymax: Math.ceil((Math.max(...ys) + 10) / 30) * 30});
+  o.scales.y.ticks.stepSize = 30;
+  draw('c-morning', 'line', m.days.map(x => new Date(x.d + 'T00:00').toLocaleDateString('en-AU', {day: 'numeric', month: 'short'})), [
+    {...line(`${m.n || 7}-morning average`, m.days.map(x => x.avg), c.pv, {fill: true, order: 2}), backgroundColor: c.pv + '26'},
+    {label: 'Solar covered the load', data: m.days.map(x => x.m), showLine: false, pointRadius: 4, pointHoverRadius: 6, order: 1,
+     pointBackgroundColor: c.ink, pointBorderColor: getComputedStyle(document.documentElement).getPropertyValue('--card').trim() || '#fff', pointBorderWidth: 2, borderColor: c.ink, backgroundColor: c.ink},
+  ], o);
 }

@@ -190,6 +190,7 @@ def api_live():
     st["age"] = round(time.time() - r["ts"], 1) if r else None
     st["now"] = time.time()
     st["settings"] = public_settings()
+    st["morning"] = db.morning_info()
     st["inverter"] = inv.host
     return jsonify(st)
 
@@ -294,7 +295,7 @@ def api_update():
 NUMERIC = {"stop_soc", "floor_soc", "max_power", "charge_power", "battery_kwh", "export_default", "import_default", "supply_daily",
            "learn_nights", "reserve_buffer_kwh"}
 TARIFFS = {"export_tariffs", "import_tariffs"}
-EDITABLE = NUMERIC | TARIFFS | {"window_start", "window_end", "reserve_until", "reserve_mode", "learn_then_auto", "plan_name", "auto_update", "export_enabled",
+EDITABLE = NUMERIC | TARIFFS | {"window_start", "window_end", "reserve_until", "morning_mode", "reserve_mode", "learn_then_auto", "plan_name", "auto_update", "export_enabled",
                                  "setup_done"}
 HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -377,6 +378,8 @@ def api_settings():
         ch["export_enabled"] = s["export_enabled"] = bool(ch["export_enabled"])
     if "plan_name" in ch:
         ch["plan_name"] = s["plan_name"] = str(ch["plan_name"])[:100]
+    if s["morning_mode"] not in ("learned", "fixed"):
+        return bad("Overnight period end must be learned or fixed.")
     if s["reserve_mode"] not in ("fixed", "smart"):
         return bad("reserve mode must be fixed or smart")
     if not 1 <= s["learn_nights"] <= 30:
@@ -399,6 +402,7 @@ def api_settings():
     for k, lbl in (("export_default", "sell price"), ("import_default", "buy price"), ("supply_daily", "supply charge")):
         if not 0 <= s[k] <= 5:
             return bad(f"{lbl} looks wrong")
+    old = {**old, "reserve_until": old["reserve_until_fixed"]}    # the form edits the fixed time, not the learned one
     changed = {k: v for k, v in ch.items() if old.get(k) != v}
     if changed:
         db.set_settings(changed)

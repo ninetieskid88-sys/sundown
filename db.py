@@ -30,7 +30,8 @@ DEFAULTS = {
     "reserve_mode": "fixed",    # fixed = use stop_soc; smart = learned from logged nights
     "learn_nights": 7,          # full nights needed before smart reserve kicks in
     "reserve_buffer_kwh": 1.0,  # extra kWh kept on top of the average
-    "reserve_until": "07:00",   # "overnight" runs from window end to this time
+    "reserve_until": "07:00",   # "overnight" runs from window end to this time (fixed, or the fallback while learning)
+    "morning_mode": "learned",  # learned = overnight ends when solar has covered the load lately (stats.morning)
     "learn_then_auto": False,   # with control off: switch auto control on (smart) once learning is done
     "learn_started": None,
     "tonight_extra": None,      # {"date": "YYYY-MM-DD", "pct": n} one-night extra reserve on top of the stop SoC
@@ -107,7 +108,24 @@ class DB:
         raw = self._raw()
         s = dict(DEFAULTS)
         s.update({k: v for k, v in raw.items() if k in DEFAULTS})
+        # the end of the night everything uses: learned from recent mornings unless fixed
+        s["reserve_until_fixed"] = s["reserve_until"]
+        m = self.morning_info(s)
+        if s["morning_mode"] == "learned" and m.get("learned"):
+            s["reserve_until"] = m["learned"]
         return s
+
+    def morning_info(self, s=None):
+        """When solar covered the load on recent mornings (stats.morning), worked out at most every 30 min."""
+        c = getattr(self, "_morning", None)
+        if c is None or time.time() - c[0] > 1800:
+            import stats
+            try:
+                c = self._morning = (time.time(), stats.morning(self, s))
+            except Exception as e:
+                print(f"[db] morning: {e!r}", flush=True)
+                c = self._morning = (time.time(), {"learned": None, "n": 0, "need": 3, "days": []})
+        return c[1]
 
     def private(self, key):
         return self._raw().get(key, PRIVATE.get(key))

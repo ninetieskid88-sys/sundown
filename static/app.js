@@ -504,7 +504,7 @@ $('s-form').onsubmit = async e => {
   }
   Object.assign(body, {
     reserve_mode: RV.mode, learn_nights: +$('rv-learn_nights').value, reserve_buffer_kwh: +$('rv-reserve_buffer_kwh').value,
-    reserve_until: $('rv-reserve_until').value, stop_soc: +$('rv-stop_soc').value, learn_then_auto: $('rv-learn_then_auto').checked,
+    reserve_until: $('rv-reserve_until').value, morning_mode: MO.mode || 'learned', stop_soc: +$('rv-stop_soc').value, learn_then_auto: $('rv-learn_then_auto').checked,
   });
   const msg = $('s-msg');
   try {
@@ -520,7 +520,9 @@ const RV = {mode: null};
 $('rv-mode').onclick = e => { const v = e.target.dataset.v; if (v) { RV.mode = v; renderReserve(); } };
 function rvFill(s) {
   RV.mode = s.reserve_mode;
-  for (const k of ['learn_nights', 'reserve_buffer_kwh', 'reserve_until', 'stop_soc']) $('rv-' + k).value = s[k];
+  for (const k of ['learn_nights', 'reserve_buffer_kwh', 'stop_soc']) $('rv-' + k).value = s[k];
+  $('rv-reserve_until').value = s.reserve_until_fixed || s.reserve_until;
+  MO.mode = s.morning_mode || 'learned';
   $('rv-learn_then_auto').checked = s.learn_then_auto;
   renderReserve();
 }
@@ -539,6 +541,36 @@ function renderReserve() {
   if (!d.control_enabled && s.learn_then_auto) t += `<div class="sub blue" style="margin-top:6px">Automatic control turns on after night ${rv.learn_nights}${s.learn_started ? ' (waiting since ' + new Date(s.learn_started * 1000).toLocaleDateString('en-AU', {day: 'numeric', month: 'short'}) + ')' : ''}.</div>`;
   set('rv-status', t);
   $('rv-autowrap').hidden = d.control_enabled;
+  renderMorning();
+}
+
+/* overnight period: ends when solar covers the load (learned on the hub, stats.morning) or a fixed time */
+const MO = {mode: null};
+$('mo-mode').onclick = e => { const v = e.target.dataset.v; if (v) { MO.mode = v; renderMorning(); } };
+const minHm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+function renderMorning() {
+  const d = LIVE; if (!d || !d.morning) return;
+  const s = d.settings, m = d.morning, mode = MO.mode || s.morning_mode || 'learned';
+  $('mo-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+  set('mo-fixl', mode === 'fixed' ? 'Overnight period ends' : 'Fallback until learned');
+  const fixed = s.reserve_until_fixed || s.reserve_until;
+  set('mo-status', mode === 'fixed' ? `Overnight runs ${hhmm12(s.window_end)}–<b>${hhmm12(fixed)}</b> every day.`
+    : m.learned ? `Overnight ends at <b>${hhmm12(m.learned)}</b>: when solar has covered the load, averaged over the last ${m.n} mornings.<div class="sub">Used for the smart stop SoC, the Tonight projection and add-ons. Follows the season by itself.</div>`
+    : `Learning: <b>${m.n} of ${m.need}</b> mornings logged. Using ${hhmm12(fixed)} until then.`);
+  $('mo-wrap').hidden = !m.days.length;
+  if (!m.days.length) return;
+  const lab = m.days.map(x => new Date(x.d + 'T00:00').toLocaleDateString('en-AU', {day: 'numeric', month: 'short'}));
+  const fmt = v => hhmm12(minHm(v));
+  const o = chartOpts(fmt, {xticks: 6});
+  const ys = m.days.flatMap(x => [x.m, x.avg]);
+  o.scales.y.min = Math.floor((Math.min(...ys) - 10) / 30) * 30; o.scales.y.max = Math.ceil((Math.max(...ys) + 10) / 30) * 30;
+  o.scales.y.ticks.stepSize = 30;
+  o.plugins.tooltip.callbacks.label = c => ` ${c.dataset.label}: ${fmt(c.parsed.y)}`;
+  draw('c-morning', 'line', lab, [
+    {...line(`${m.n || 7}-morning average`, m.days.map(x => x.avg), COL.pv, true), backgroundColor: COL.pv + '26', order: 2},
+    {label: 'Solar covered the load', data: m.days.map(x => x.m), showLine: false, pointRadius: 4, pointHoverRadius: 6,
+     pointBackgroundColor: COL.ink, pointBorderColor: TC.card, pointBorderWidth: 2, borderColor: COL.ink, backgroundColor: COL.ink, order: 1},
+  ], o);
 }
 
 /* fact sheet import */

@@ -67,6 +67,14 @@ class Commands:
         ch["window_start"], ch["window_end"] = ws, we
         if "export_enabled" in p:
             ch["export_enabled"] = bool(p["export_enabled"])
+        if "morning_mode" in p:
+            if p["morning_mode"] not in ("learned", "fixed"):
+                return False, "overnight period end must be learned or fixed"
+            ch["morning_mode"] = p["morning_mode"]
+        if "reserve_until" in p:
+            if not HHMM.fullmatch(str(p["reserve_until"])):
+                return False, "times must be HH:MM"
+            ch["reserve_until"] = p["reserve_until"]
         if "stop" in p:
             if p["stop"] == "smart":
                 ch["reserve_mode"] = "smart"
@@ -96,6 +104,7 @@ class Commands:
             if not 100 <= cp <= 10000:
                 return False, "charge power 0.1–10 kW"
             ch["charge_power"] = cp
+        s = {**s, "reserve_until": s["reserve_until_fixed"]}     # edits the fixed time, not the learned one
         changed = {k: v for k, v in ch.items() if s.get(k) != v}
         if not changed:
             return True, "No change"

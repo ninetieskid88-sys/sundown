@@ -462,3 +462,47 @@ def tonight(db, s, st, profiles, now=None):
             "window": {"from": fi(s["window_start"]), "to": fi(s["window_end"]),
                        "end_ts": at(wd, s["window_end"])} if ex else None,
             "night_from": ns, "night_until": ru}
+
+
+# ---------- morning: when solar covers the house again (the end of "overnight") ----------
+def mornings(db, days=30):
+    """Each morning in the last `days`: the first time PV stayed at or above the house load for 15 minutes
+    (03:00-12:00, 5-min averages). [{"d": "YYYY-MM-DD", "m": minutes after midnight}], oldest first."""
+    rows = db.query(
+        f"""SELECT CAST(ts / 300 AS INT) * 300 AS t, AVG(pv) pv, AVG(load) load FROM readings
+            WHERE ts >= ? AND CAST(strftime('%H', ts, {LT}) AS INT) BETWEEN 3 AND 11
+            GROUP BY CAST(ts / 300 AS INT) ORDER BY t""", (time.time() - days * 86400,))
+    out, start, last, cnt = [], None, None, 0
+    for r in rows:
+        k = datetime.fromtimestamp(r["t"]).strftime("%Y-%m-%d")
+        if out and out[-1]["d"] == k:
+            continue
+        ok = r["pv"] is not None and r["load"] is not None and r["pv"] >= max(r["load"], 50)
+        if not ok:
+            cnt = 0
+        elif cnt and r["t"] - last == 300:
+            cnt += 1
+        else:
+            start, cnt = r["t"], 1
+        last = r["t"]
+        if cnt == 3:
+            s0 = datetime.fromtimestamp(start)
+            out.append({"d": k, "m": s0.hour * 60 + s0.minute})
+            cnt = 0
+    return out
+
+
+def morning(db, s, n=7):
+    """Learned end of the night: average of the last n mornings (needs 3), rounded up to 5 min.
+    Falls back to the fixed reserve_until."""
+    ms = mornings(db, 30)
+    for i, x in enumerate(ms):                  # running average over the n mornings up to each one (chart line)
+        w = ms[max(0, i - n + 1):i + 1]
+        x["avg"] = round(sum(y["m"] for y in w) / len(w), 1)
+    last = ms[-n:]
+    learned = None
+    if len(last) >= 3:
+        avg = sum(x["m"] for x in last) / len(last)
+        m = int(math.ceil(avg / 5) * 5)
+        learned = f"{m // 60:02d}:{m % 60:02d}"
+    return {"learned": learned, "n": len(last), "need": 3, "days": ms}

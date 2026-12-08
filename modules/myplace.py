@@ -137,6 +137,7 @@ MODULE = {
         {"key": "ac_watts", "label": "Aircon load estimate", "type": "number", "default": 2500, "min": 300, "max": 10000, "unit": "W", "advanced": True},
 
         {"type": "heading", "label": "Overnight comfort"},
+        {"key": "comfort_off", "label": "Turn off overnight once the house is at the setpoint and outside stays cooler (or warmer, when heating). Turn it back on to override until morning.", "type": "bool", "default": True},
         {"key": "night_min", "label": "Overnight minimum", "type": "number", "default": 18, "min": 10, "max": 26, "unit": "°C"},
         {"key": "night_max", "label": "Overnight maximum", "type": "number", "default": 22, "min": 16, "max": 30, "unit": "°C"},
         {"key": "warmest", "label": "Pre-heat limit", "type": "number", "default": 24, "min": 16, "max": 32, "unit": "°C"},
@@ -328,8 +329,28 @@ class Module:
         self.uses = None         # average use text for the device card
         self.run = None          # this run's draw so far: {k, sum, n, t0, t1}, or {skip}
         self.night_info = None   # overnight battery check: spare kWh, house kWh, hours left, aircon kW
+        self.load_run(ctx)       # carry on with what Sundown was doing before a restart
 
     # ---------- tablet ----------
+    KEEP = ("did", "before", "zbefore", "set", "zset", "hands_off", "topup_end", "started", "stopped",
+            "manual", "mcut", "cut_at", "override_until", "eased")
+
+    def save_run(self, ctx):
+        """Keep what Sundown is doing with the aircon across hub restarts (updates, crashes)."""
+        st = {k: getattr(self, k) for k in self.KEEP}
+        if st != getattr(self, "_saved_run", None):
+            self._saved_run = st
+            ctx.data["run"] = {**st, "ts": time.time()}
+            ctx.save_data()
+
+    def load_run(self, ctx):
+        st = ctx.data.get("run") or {}
+        if time.time() - st.get("ts", 0) < 6 * 3600:      # older than that: the situation has moved on
+            for k in self.KEEP:
+                if k in st:
+                    setattr(self, k, st[k])
+        self._saved_run = {k: getattr(self, k) for k in self.KEEP}
+
     def url(self, ctx, path):
         c = ctx.config
         if not c["host"]:
@@ -1000,12 +1021,36 @@ class Module:
         self.night_info = {"spare": spare, "house": house, "hours": hours, "draw": draw}
         return spare < draw * hours
 
+    def comfortable(self, ctx, now):
+        """Overnight: the house is at the setpoint and outside stays on the right side of it for the next 3 h
+        (cooler when cooling, warmer when heating), so the aircon can go off. Returns the reason, or None."""
+        c, i = ctx.config, self.info
+        if not c.get("comfort_off", True) or i.get("state") != "on" or i.get("mode") not in ("cool", "heat"):
+            return None
+        inside, sp, out = self.indoor(self.night_zones(c)), i.get("setTemp"), self.outside(now)
+        if inside is None or sp is None or out is None:
+            return None
+        ahead = self.bom.temps(now, now + timedelta(hours=3)) or [out]
+        if i["mode"] == "cool" and inside <= sp + 0.3 and max([out] + ahead) <= inside - 1:
+            return f"House at {inside:.1f}° (set {sp:g}°), outside {out:.1f}° and staying cooler."
+        if i["mode"] == "heat" and inside >= sp - 0.3 and min([out] + ahead) >= inside + 1:
+            return f"House at {inside:.1f}° (set {sp:g}°), outside {out:.1f}° and staying warmer."
+        return None
+
     def night_rule(self, ctx, r, now):
-        """Battery protection overnight: lower the setpoint when the aircon can't run till morning on the
-        battery, turn it off when the battery only covers the house."""
+        """Overnight: off once the house is comfortable and will stay so; battery protection: lower the setpoint
+        when the aircon can't run till morning on the battery, turn it off when the battery only covers the house."""
         if self.info.get("state") != "on":
             return
         c = ctx.config
+        why = self.comfortable(ctx, now)
+        if why:
+            self.apply(ctx, "night", {"state": "off"}, why + " Aircon turned off. Turn it back on to override until morning.")
+            self.before = None             # don't turn it back on in the morning
+            self.cut_at = time.time()
+            return
+        if not c["night_on"]:
+            return
         self.night_short(ctx, r, now)
         n = self.night_info
         until = ctx.settings["reserve_until"]
@@ -1156,6 +1201,12 @@ class Module:
 
     # ---------- each minute ----------
     def tick(self, ctx):
+        try:
+            self._tick(ctx)
+        finally:
+            self.save_run(ctx)
+
+    def _tick(self, ctx):
         c = ctx.config
         self.test = bool(c["test"])
         try:
@@ -1210,8 +1261,10 @@ class Module:
         stop = ctx.stop_soc
         window = ctx.in_window()
         hm = now.strftime("%H:%M")
-        night = (c["night_on"] and not window and not self._daytime(ctx, hm) and self.did != "topup"
-                 and (self.did == "night" or (self.info.get("state") == "on" and self.night_short(ctx, r, now))))
+        night = ((c["night_on"] or c.get("comfort_off", True)) and not window and not self._daytime(ctx, hm)
+                 and self.did != "topup"
+                 and (self.did == "night" or (self.info.get("state") == "on" and (
+                      (c["night_on"] and self.night_short(ctx, r, now)) or self.comfortable(ctx, now)))))
         win = c["win_on"] and window
         if night or win:
             want = "night" if night else "window"
