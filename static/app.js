@@ -557,21 +557,77 @@ function renderMorning() {
   set('mo-status', mode === 'fixed' ? `Overnight runs ${hhmm12(s.window_end)}–<b>${hhmm12(fixed)}</b> every day.`
     : m.learned ? `Overnight ends at <b>${hhmm12(m.learned)}</b>: when solar has covered the load, averaged over the last ${m.n} mornings.<div class="sub">Used for the smart stop SoC, the Tonight projection and add-ons. Follows the season by itself.</div>`
     : `Learning: <b>${m.n} of ${m.need}</b> mornings logged. Using ${hhmm12(fixed)} until then.`);
-  $('mo-wrap').hidden = !m.days.length;
-  if (!m.days.length) return;
-  const lab = m.days.map(x => new Date(x.d + 'T00:00').toLocaleDateString('en-AU', {day: 'numeric', month: 'short'}));
-  const fmt = v => hhmm12(minHm(v));
-  const o = chartOpts(fmt, {xticks: 6});
-  const ys = m.days.flatMap(x => [x.m, x.avg]);
-  o.scales.y.min = Math.floor((Math.min(...ys) - 10) / 30) * 30; o.scales.y.max = Math.ceil((Math.max(...ys) + 10) / 30) * 30;
-  o.scales.y.ticks.stepSize = 30;
-  o.plugins.tooltip.callbacks.label = c => ` ${c.dataset.label}: ${fmt(c.parsed.y)}`;
-  draw('c-morning', 'line', lab, [
-    {...line(`${m.n || 7}-morning average`, m.days.map(x => x.avg), COL.pv, true), backgroundColor: COL.pv + '26', order: 2},
-    {label: 'Solar covered the load', data: m.days.map(x => x.m), showLine: false, pointRadius: 4, pointHoverRadius: 6,
-     pointBackgroundColor: COL.ink, pointBorderColor: TC.card, pointBorderWidth: 2, borderColor: COL.ink, backgroundColor: COL.ink, order: 1},
-  ], o);
+  const days = (m.groups && m.groups.days) || [];
+  $('mo-wrap').hidden = !days.length;
+  if (days.length) sunBars($('mo-wrap'), m, v => hhmm12(minHm(v)));
 }
+/* Morning chart: one column per day / week / month. The dark part is how long the morning stayed dark; the sun sits at
+   the time solar covered the house. Tap a column for its time. Every number comes from the hub (stats.morning). */
+const SB = {period: 'days', sel: null, sig: ''};
+function sunBars(host, m, fmt) {
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const day = s => new Date(s + 'T00:00');
+  const G0 = m.groups || {}, have = {days: G0.days && G0.days.length, weeks: !!G0.weeks, months: !!G0.months};
+  if (!have[SB.period]) SB.period = 'days';
+  const G = G0[SB.period] || [], n = G.length;
+  if (!n) { host.innerHTML = ''; return; }
+  const sig = SB.period + ':' + G.map(g => g.m).join(',');
+  const grow = sig !== SB.sig && SB.sig.split(':')[0] !== SB.period ? true : SB.sig === '';
+  SB.sig = sig;
+  const sel = SB.sel == null || SB.sel >= n ? n - 1 : SB.sel;
+  const lab = g => {
+    if (SB.period === 'days') { const d = day(g.d); return [String(d.getDate()), d.toLocaleDateString('en-AU', {weekday: 'short', day: 'numeric', month: 'short'})]; }
+    if (SB.period === 'weeks') { const a = day(g.d), b = day(g.d2); return [`${b.getDate()}/${b.getMonth() + 1}`, `${a.getDate()} ${MON[a.getMonth()]} – ${b.getDate()} ${MON[b.getMonth()]}`]; }
+    const d = day(g.d + '-01'); return [MON[d.getMonth()].charAt(0), `${MON[d.getMonth()]} ${d.getFullYear()}`];
+  };
+  const W = 358, L = 40, R = 308, top = 30, bot = 218, lo = 300, hi = 600;
+  const ys = G.map(g => g.m).concat(m.avg != null ? [m.avg] : []);
+  const lo2 = Math.min(lo, Math.floor((Math.min(...ys) - 30) / 60) * 60), hi2 = Math.max(hi, Math.ceil((Math.max(...ys) + 30) / 60) * 60);
+  const y = v => bot - (v - lo2) / (hi2 - lo2) * (bot - top);
+  const slot = (R - L) / n, w = Math.min(16, slot * 0.58);
+  let s = `<svg viewBox="0 0 ${W} 250" class="sbsvg" role="img" aria-label="When solar covered the house, ${SB.period}">
+    <defs><linearGradient id="sb-night" x1="0" x2="0" y1="1" y2="0"><stop offset="0" stop-color="#0B1026"/><stop offset=".55" stop-color="#27306B"/><stop offset=".86" stop-color="#7C4D9E"/><stop offset="1" stop-color="#F59E0B"/></linearGradient>
+    <linearGradient id="sb-sky" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="sbs1"/><stop offset="1" class="sbs2"/></linearGradient>
+    <radialGradient id="sb-glow"><stop offset="0" stop-color="#FDE68A" stop-opacity=".9"/><stop offset="1" stop-color="#FDE68A" stop-opacity="0"/></radialGradient></defs>
+    <rect x="${L}" y="${top - 4}" width="${R - L}" height="${bot - top + 8}" rx="12" fill="url(#sb-sky)"/>`;
+  for (let t = Math.ceil(lo2 / 60) * 60; t <= hi2; t += 60) s += `<line x1="${L}" x2="${R}" y1="${y(t)}" y2="${y(t)}" class="sbgrid"/><text x="${L - 6}" y="${y(t) + 3.5}" text-anchor="end" class="sbax">${fmt(t).replace(':00', '')}</text>`;
+  G.forEach((g, i) => {
+    const cx = L + slot * (i + .5), on = i === sel, sy = y(g.m), [sh] = lab(g);
+    const st0 = grow ? `y:${bot}px;height:0px` : `y:${sy}px;height:${bot - sy}px`, c0 = grow ? `cy:${bot}px` : `cy:${sy}px`;
+    s += `<g class="sbcol${on ? ' on' : ''}" data-i="${i}"><rect x="${L + slot * i}" y="${top - 4}" width="${slot}" height="${bot - top + 8}" fill="transparent"/>
+      <rect x="${cx - w / 2}" y="${top}" width="${w}" height="${bot - top}" rx="${w / 2}" class="sbtrack"/>
+      <rect x="${cx - w / 2}" width="${w}" rx="${w / 2}" fill="url(#sb-night)" class="sbbar" data-y="${sy}" data-h="${bot - sy}" style="${st0}"/>
+      <circle cx="${cx}" r="${on ? 22 : 11}" fill="url(#sb-glow)" class="sbsun" data-y="${sy}" style="${c0}"/>
+      <circle cx="${cx}" r="${on ? 8.5 : 5.5}" fill="#FBBF24" stroke="#fff" stroke-width="${on ? 2.5 : 1.5}" class="sbsun" data-y="${sy}" style="${c0}"/></g>
+      <text x="${cx}" y="240" text-anchor="middle" class="sbx${on ? ' on' : ''}">${n > 12 && i % 2 && SB.period === 'days' ? '' : sh}</text>`;
+  });
+  if (m.avg != null) { const ay = y(m.avg); s += `<line x1="${L}" x2="${R}" y1="${ay}" y2="${ay}" class="sbavg"/><rect x="${R + 4}" y="${ay - 9}" width="46" height="18" rx="9" fill="#B45309"/><text x="${R + 27}" y="${ay + 3.5}" text-anchor="middle" class="sbavgt">${fmt(m.avg).replace(' am', '')}</text>`; }
+  const g = G[sel], sx = L + slot * (sel + .5), sy = y(g.m), tx = Math.max(L, Math.min(R - 64, sx - 32));
+  if (!grow) {
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; s += `<line x1="${sx + Math.cos(a) * 12}" y1="${sy + Math.sin(a) * 12}" x2="${sx + Math.cos(a) * 16}" y2="${sy + Math.sin(a) * 16}" class="sbray"/>`; }
+    s += `<rect x="${tx}" y="${Math.max(0, sy - 44)}" width="64" height="22" rx="11" class="sbtip"/><text x="${tx + 32}" y="${Math.max(0, sy - 44) + 15}" text-anchor="middle" class="sbtipt">${fmt(g.m)}</text>`;
+  }
+  s += '</svg>';
+  const pills = [['days', 'Days', ''], ['weeks', 'Weeks', 'after 2 weeks of mornings'], ['months', 'Months', 'after 2 months of mornings']]
+    .map(([k, l, why]) => `<button type="button" data-p="${k}" class="${SB.period === k ? 'on' : ''}"${have[k] ? '' : ` disabled title="Available ${why}"`}>${l}</button>`).join('');
+  const [, lg] = lab(g), d = g.diff;
+  const sub = SB.period === 'days' ? (d == null ? '' : d === 0 ? 'Same as your average' : `${Math.abs(d)} min ${d > 0 ? 'later' : 'earlier'} than your average`) : `Average of ${g.n} morning${g.n === 1 ? '' : 's'}`;
+  const nextUp = !have.weeks ? `Weeks show after 14 mornings (${m.total} so far).` : !have.months ? `Months show after 60 mornings (${m.total} so far).` : '';
+  host.innerHTML = `<div class="seg sbseg">${pills}</div>${s}
+    <div class="sbread"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="#FBBF24"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2" stroke="#F59E0B" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <div><b>${lg} · ${fmt(g.m)}</b><div class="sub">${sub}</div></div></div>
+    <div class="sbnote">Tap a column for its time. Columns show how long the morning stayed dark; the sun is when solar covered the house.${nextUp ? ' ' + nextUp : ''}</div>`;
+  host.onclick = e => {
+    const p = e.target.closest('[data-p]'); if (p && !p.disabled) { SB.period = p.dataset.p; SB.sel = null; sunBars(host, m, fmt); return; }
+    const c = e.target.closest('[data-i]'); if (c) { SB.sel = +c.dataset.i; sunBars(host, m, fmt); }
+  };
+  if (grow) requestAnimationFrame(() => requestAnimationFrame(() => {
+    host.querySelectorAll('.sbbar').forEach(r => { r.style.y = r.dataset.y + 'px'; r.style.height = r.dataset.h + 'px'; });
+    host.querySelectorAll('.sbsun').forEach(c => { c.style.cy = c.dataset.y + 'px'; });
+    setTimeout(() => { SB.sig = sig; if (host.isConnected) sunBars(host, m, fmt); }, 520);   // then the tip and rays
+  }));
+}
+
 
 /* fact sheet import */
 let IMP = null;

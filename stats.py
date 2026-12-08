@@ -494,15 +494,35 @@ def mornings(db, days=30):
 
 def morning(db, s, n=7):
     """Learned end of the night: average of the last n mornings (needs 3), rounded up to 5 min.
-    Falls back to the fixed reserve_until."""
-    ms = mornings(db, 30)
-    for i, x in enumerate(ms):                  # running average over the n mornings up to each one (chart line)
-        w = ms[max(0, i - n + 1):i + 1]
-        x["avg"] = round(sum(y["m"] for y in w) / len(w), 1)
+    Falls back to the fixed reserve_until. Also the chart groups: days (last 14), weeks (last 12, once there are
+    14 mornings) and months (last 12, once there are 60)."""
+    ms = mornings(db, 400)
     last = ms[-n:]
-    learned = None
+    learned = avg = None
     if len(last) >= 3:
         avg = sum(x["m"] for x in last) / len(last)
         m = int(math.ceil(avg / 5) * 5)
         learned = f"{m // 60:02d}:{m % 60:02d}"
-    return {"learned": learned, "n": len(last), "need": 3, "days": ms}
+    mean = lambda xs: round(sum(x["m"] for x in xs) / len(xs), 1)
+    days = [{"d": x["d"], "m": x["m"], "diff": round(x["m"] - avg) if avg is not None else None} for x in ms[-14:]]
+    weeks = None
+    if len(ms) >= 14:
+        weeks, end = [], datetime.strptime(ms[-1]["d"], "%Y-%m-%d")
+        for w in range(11, -1, -1):
+            b = end - timedelta(days=7 * w)
+            a0 = b - timedelta(days=6)
+            xs = [x for x in ms if a0.strftime("%Y-%m-%d") <= x["d"] <= b.strftime("%Y-%m-%d")]
+            if xs:
+                weeks.append({"d": a0.strftime("%Y-%m-%d"), "d2": b.strftime("%Y-%m-%d"), "m": mean(xs), "n": len(xs)})
+    months = None
+    if len(ms) >= 60:
+        by = {}
+        for x in ms:
+            by.setdefault(x["d"][:7], []).append(x)
+        months = [{"d": k, "m": mean(v), "n": len(v)} for k, v in sorted(by.items())[-12:]]
+    if avg is not None:
+        avg = int(math.ceil(avg / 5) * 5)     # the time actually used, so the chart, headline and differences agree
+        for x in days:
+            x["diff"] = x["m"] - avg
+    return {"learned": learned, "avg": avg, "n": len(last), "need": 3,
+            "total": len(ms), "groups": {"days": days, "weeks": weeks, "months": months}}
