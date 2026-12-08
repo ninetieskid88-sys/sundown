@@ -181,6 +181,8 @@ h1{font-size:24px;font-weight:700;margin:0}
 .tdef input{width:110px;flex:none}
 @media (min-width:860px){.trow{grid-template-columns:2fr 1.1fr 1.1fr 1.3fr 1fr auto;grid-template-areas:"n s e d r x"}}
 
+.locrow{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.locrow .sub{flex:1;min-width:160px}
 /* reserve */
 .rvstat{margin-top:12px;background:var(--bg);border-radius:12px;padding:12px;font-size:14px;line-height:1.45}
 .rvstat b{font-size:15px}

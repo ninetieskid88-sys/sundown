@@ -42,14 +42,14 @@ export function initSettings() {
   $('mods').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.msec')) SEC[d.dataset.sec] = d.open; }, true);
   $('mods').onclick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
-    if (listClick(b, (app.S && app.S.modules) || [])) return;
+    if (listClick(b, (app.S && app.S.modules) || []) || locateClick(b)) return;
     const id = b.closest('[data-mod]').dataset.mod, m = ((app.S && app.S.modules) || []).find(x => x.id === id), act = b.dataset.act;
     if (!m) return;
     if (act === 'settings') { MODS.open[id] = !MODS.open[id]; renderModules(true); return; }
     if (act === 'toggle') {
-      if (!m.enabled && (m.permissions || []).includes('inverter') && !confirm(`${m.name} asks to control your battery.
+      if (!m.enabled && (m.permissions || []).includes('inverter') && !confirm(`${m.name} can control the battery.
 
-Your manual modes and the safety rules still win. Switch it on?`)) return;
+Manual modes and the safety rules take priority over it. Turn it on?`)) return;
       app.send('module', {id, enabled: !m.enabled}, app.mine);
     } else if (act === 'save') {
       const cfg = {};
@@ -145,6 +145,26 @@ function modField(m, f) {
 }
 /* settings -> sections at each heading; the first tick box of a section is its on/off; "advanced" fields fold away */
 const SEC = {};
+/* "Use my location": fills a lat/lon pair from the browser (needs https or localhost) */
+function locRow(m, f, pre) {
+  return `<div class="locrow"><button type="button" class="btn sm" data-act="locate" data-lat="${pre}-${esc(m.id)}-${esc(f.key)}" data-lon="${pre}-${esc(m.id)}-${esc(f.locate)}">Use my location</button><span class="sub"></span></div>`;
+}
+function locateClick(b) {
+  if (b.dataset.act !== 'locate') return false;
+  const msg = b.nextElementSibling;
+  if (!navigator.geolocation || !window.isSecureContext) { msg.textContent = 'Location is only available on the hub computer (localhost) or the https phone page.'; return true; }
+  b.disabled = true; msg.textContent = 'Finding location';
+  navigator.geolocation.getCurrentPosition(p => {
+    document.getElementById(b.dataset.lat).value = p.coords.latitude.toFixed(4);
+    document.getElementById(b.dataset.lon).value = p.coords.longitude.toFixed(4);
+    msg.textContent = `Accurate to about ${p.coords.accuracy < 1000 ? Math.round(p.coords.accuracy) + ' m' : (p.coords.accuracy / 1000).toFixed(1) + ' km'}. Save settings to keep it.`;
+    b.disabled = false;
+  }, e => {
+    msg.textContent = e.code === 1 ? 'Location permission denied. Allow it in the browser settings, or enter the values by hand.' : 'Location not available. Enter the values by hand.';
+    b.disabled = false;
+  }, {enableHighAccuracy: true, timeout: 20000, maximumAge: 0});
+  return true;
+}
 function modForm(m) {
   const secs = [];
   for (const f of m.settings || []) {
@@ -157,7 +177,7 @@ function modForm(m) {
     const tag = sw ? (m.config[sw.key] ? '<span class="mon">On</span>' : '<span class="moff">Off</span>') : '';
     const key = m.id + ':' + i;
     return `<details class="msec" data-sec="${esc(key)}"${SEC[key] ? ' open' : ''}><summary><span>${esc(s.label)}</span>${tag}</summary>
-      <div class="form pm-form">${s.fields.map(f => modField(m, f)).join('')}</div>
+      <div class="form pm-form">${s.fields.map(f => modField(m, f) + s.fields.filter(x => x.locate === f.key).map(x => locRow(m, x, 'pm')).join('')).join('')}</div>
       ${s.adv.length ? `<details class="madv"><summary>More options</summary><div class="form pm-form">${s.adv.map(f => modField(m, f)).join('')}</div></details>` : ''}
     </details>`;
   }).join('');

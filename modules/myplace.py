@@ -103,7 +103,7 @@ MODULE = {
         {"key": "ac", "label": "Aircon ID", "type": "text", "default": "ac1", "hint": "Usually ac1. Change only if the tablet controls more than one system.", "advanced": True},
 
         {"type": "heading", "label": "Site and PV arrays"},
-        {"key": "lat", "label": "Latitude", "type": "text", "default": "", "hint": "For example -37.81"},
+        {"key": "lat", "label": "Latitude", "type": "text", "default": "", "hint": "For example -37.81", "locate": "lon"},
         {"key": "lon", "label": "Longitude", "type": "text", "default": "", "hint": "For example 144.96"},
         {"key": "arrays", "label": "PV arrays", "type": "list", "add": "Add array", "min": 1, "max": 6,
          "hint": "Add one array for each direction your panels face. Sundown learns their output from your inverter readings.",

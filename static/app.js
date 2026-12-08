@@ -818,6 +818,26 @@ function listValue(f, box) {
     const el = r.querySelector(`[data-k="${x.key}"]`); return [x.key, x.type === 'number' ? +el.value : el.value];
   })));
 }
+/* "Use my location": fills a lat/lon pair from the browser (needs https or localhost) */
+function locRow(m, f, pre) {
+  return `<div class="locrow"><button type="button" class="btn sm" data-act="locate" data-lat="${pre}-${esc(m.id)}-${esc(f.key)}" data-lon="${pre}-${esc(m.id)}-${esc(f.locate)}">Use my location</button><span class="sub"></span></div>`;
+}
+function locateClick(b) {
+  if (b.dataset.act !== 'locate') return false;
+  const msg = b.nextElementSibling;
+  if (!navigator.geolocation || !window.isSecureContext) { msg.textContent = 'Location is only available on the hub computer (localhost) or the https phone page.'; return true; }
+  b.disabled = true; msg.textContent = 'Finding location';
+  navigator.geolocation.getCurrentPosition(p => {
+    document.getElementById(b.dataset.lat).value = p.coords.latitude.toFixed(4);
+    document.getElementById(b.dataset.lon).value = p.coords.longitude.toFixed(4);
+    msg.textContent = `Accurate to about ${p.coords.accuracy < 1000 ? Math.round(p.coords.accuracy) + ' m' : (p.coords.accuracy / 1000).toFixed(1) + ' km'}. Save settings to keep it.`;
+    b.disabled = false;
+  }, e => {
+    msg.textContent = e.code === 1 ? 'Location permission denied. Allow it in the browser settings, or enter the values by hand.' : 'Location not available. Enter the values by hand.';
+    b.disabled = false;
+  }, {enableHighAccuracy: true, timeout: 20000, maximumAge: 0});
+  return true;
+}
 function modField(m, f) {
   const v = m.config[f.key], id = `mf-${m.id}-${f.key}`, unit = f.unit ? ` <span class="fu">${esc(f.unit)}</span>` : '';
   const hint = f.hint ? `<span class="fh">${esc(f.hint)}</span>` : '';
@@ -843,7 +863,7 @@ function modForm(m) {
     const tag = sw ? (m.config[sw.key] ? '<span class="mon">On</span>' : '<span class="moff">Off</span>') : '';
     const key = m.id + ':' + i;
     return `<details class="msec" data-sec="${esc(key)}"${MOD.sec[key] ? ' open' : ''}><summary><span>${esc(s.label)}</span>${tag}</summary>
-      <div class="form">${s.fields.map(f => modField(m, f)).join('')}</div>
+      <div class="form">${s.fields.map(f => modField(m, f) + s.fields.filter(x => x.locate === f.key).map(x => locRow(m, x, 'mf')).join('')).join('')}</div>
       ${s.adv.length ? `<details class="madv"><summary>More options</summary><div class="form">${s.adv.map(f => modField(m, f)).join('')}</div></details>` : ''}
     </details>`;
   }).join('');
@@ -868,7 +888,7 @@ function renderModules() {
 $('mod-list').addEventListener('toggle', e => { const d = e.target.closest && e.target.closest('details.msec'); if (d && e.target === d) MOD.sec[d.dataset.sec] = d.open; }, true);
 $('mod-list').onclick = async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  if (listClick(b, MOD.list)) return;
+  if (listClick(b, MOD.list) || locateClick(b)) return;
   const box = b.closest('[data-mod]'), id = box.dataset.mod, m = MOD.list.find(x => x.id === id), act = b.dataset.act;
   try {
     if (act === 'settings') { MOD.open[id] = !MOD.open[id]; renderModules(); return; }

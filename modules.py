@@ -15,6 +15,7 @@ It defines:
             {"key": "mode", "label": "Mode", "type": "select", "options": ["cool", "heat"], "default": "cool"},
             {"type": "heading", "label": "Section title"},   # no key: starts a new section of the form
             {"key": "x", ..., "advanced": True},             # folded under "More options" in its section
+            {"key": "lat", ..., "locate": "lon"},            # adds a "Use my location" button that fills lat + this key
             {"key": "arrays", "label": "Solar arrays", "type": "list", "add": "Add array", "min": 1, "max": 6,
              "item": [{"key": "name", ...}, {"key": "tilt", ...}],  # repeated group; each row a dict
              "default": [{"name": "Main roof", "tilt": 20}]},
