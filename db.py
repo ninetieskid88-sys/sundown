@@ -22,9 +22,11 @@ DEFAULTS = {
     "window_end": "21:00",
     "stop_soc": 20,             # forced discharge stops here
     "floor_soc": 20,            # mirror of the inverter's hardware floor; stop_soc can't go below
-    "max_power": 5000,          # forced discharge/charge W
+    "max_power": 5000,          # forced discharge W (export window and manual Discharge)
+    "charge_power": 5000,       # forced charge W (manual Charge)
     "battery_kwh": 22.4,
     # Smart reserve: stop SoC = floor + (avg overnight house use over learn_nights + buffer) / battery size
+    "export_enabled": True,     # off = Auto never force-discharges (export window paused), everything else as normal
     "reserve_mode": "fixed",    # fixed = use stop_soc; smart = learned from logged nights
     "learn_nights": 7,          # full nights needed before smart reserve kicks in
     "reserve_buffer_kwh": 1.0,  # extra kWh kept on top of the average

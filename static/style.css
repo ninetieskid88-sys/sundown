@@ -183,6 +183,8 @@ h1{font-size:24px;font-weight:700;margin:0}
 
 .locrow{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .locrow .sub{flex:1;min-width:160px}
+.exrow{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:14px;padding:12px;background:var(--bg);border-radius:12px}
+.exh{font-size:15px;font-weight:600}
 /* reserve */
 .rvstat{margin-top:12px;background:var(--bg);border-radius:12px;padding:12px;font-size:14px;line-height:1.45}
 .rvstat b{font-size:15px}

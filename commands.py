@@ -65,6 +65,8 @@ class Commands:
         if ws >= we:
             return False, "start must be before end (same day)"
         ch["window_start"], ch["window_end"] = ws, we
+        if "export_enabled" in p:
+            ch["export_enabled"] = bool(p["export_enabled"])
         if "stop" in p:
             if p["stop"] == "smart":
                 ch["reserve_mode"] = "smart"
@@ -86,12 +88,20 @@ class Commands:
             if not 100 <= pw <= 10000:
                 return False, "power 0.1–10 kW"
             ch["max_power"] = pw
+        if "charge_power" in p:
+            try:
+                cp = int(float(p["charge_power"]))
+            except (TypeError, ValueError):
+                return False, "charge power must be a number"
+            if not 100 <= cp <= 10000:
+                return False, "charge power 0.1–10 kW"
+            ch["charge_power"] = cp
         changed = {k: v for k, v in ch.items() if s.get(k) != v}
         if not changed:
             return True, "No change"
         self.db.set_settings(changed)
         self.ctl.reserve_ts = 0
-        self.db.add_action(who, "export settings changed", ", ".join(f"{k} {s.get(k)} -> {v}" for k, v in changed.items()))
+        self.db.add_action(who, "export settings changed", ", ".join(("export on" if v else "export paused") if k == "export_enabled" else f"{k} {s.get(k)} -> {v}" for k, v in changed.items()))
         return True, "Export settings saved"
 
     def tonight(self, pct, who=None):

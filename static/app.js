@@ -198,6 +198,8 @@ function renderTonight() {
   set('t-title', `Tonight's export · ${winLabel(s)}`);
   if (!d.control_enabled) {
     set('t-main', 'Control off'); set('t-sub', 'Turn on automatic control in the Control tab to export during the window.');
+  } else if (s.export_enabled === false) {
+    set('t-main', 'Export paused'); set('t-sub', 'Automatic control is on, with self-consumption at all times. Turn export back on in Control.');
   } else if (now < ws) {
     set('t-main', `Starts in ${dur((ws - now) / 1000)}`);
     const wr = sellRate(s, ws);
@@ -237,7 +239,11 @@ function renderExtra() {
   const s = d.settings, rv = d.reserve, te = s.tonight_extra;
   const now = new Date(), afterWin = now >= at(now, s.window_end);
   const saved = te && te.date === iso(afterWin ? addDays(now, 1) : now) ? te.pct : 0;
-  if (!X.dirty) $('x-range').value = saved;
+  const room = Math.max(0, Math.min(80, 100 - Math.round(rv.base))), off = s.export_enabled === false || room === 0;
+  $('x-range').max = room || 1; $('x-range').disabled = off;
+  if (off) { $('x-range').value = 0; set('x-val', '–');
+    set('x-note', s.export_enabled === false ? 'Not needed: export is paused, so the battery keeps its charge.' : 'Not needed: the stop SoC is already 100%.'); return; }
+  if (!X.dirty) $('x-range').value = Math.min(saved, room);
   const v = +$('x-range').value, base = rv.base, stop = Math.min(100, base + v);
   const kept = (stop - base) / 100 * capOf(), rate = sellRate(s, at(now, s.window_start));
   set('x-val', v ? `+${v}% · ${kept.toFixed(1)} kWh` : 'None');
@@ -418,10 +424,10 @@ $('k-dur').onclick = e => { const d = e.target.dataset.d; if (d) { K.dur = +d; r
 function modeDesc(m, s) {
   const stop = effStop(LIVE), p = (s.max_power / 1000).toFixed(1) + ' kW';
   return {
-    auto: `Forced discharge at ${p} from ${winLabel(s)} down to ${stop}% SoC. Self-consumption at all other times.`,
+    auto: s.export_enabled === false ? 'Export paused: self-consumption at all times.' : `Forced discharge at ${p} from ${winLabel(s)} down to ${stop}% SoC. Self-consumption at all other times.`,
     self: 'Self-consumption only. No forced export.',
-    sell: `Forced discharge at ${p} now, down to ${stop}% SoC.`,
-    charge: `Forced charge at ${p} from solar and grid.`,
+    sell: `Forced discharge at ${p} now, down to ${stop}% SoC.` + (LIVE.reading && LIVE.reading.soc <= stop + 1 ? ' <span class="orange">The battery is already at the stop SoC, so it will not discharge. Lower the stop SoC below first.</span>' : ''),
+    charge: `Forced charge at ${(s.charge_power / 1000).toFixed(1)} kW from solar and grid.`,
     hold: 'Battery held idle. Load supplied by solar and grid.',
   }[m];
 }
@@ -441,7 +447,7 @@ function renderControl() {
   set('k-info', `
     <div class="k">Inverter mode</div><div class="v">${esc(inverterText(d.reading))}</div>
     <div class="k">Commanded</div><div class="v">${esc(d.target)}${d.target !== 'not controlling' ? (d.confirmed ? ' <span class="sub" style="color:var(--green)">✓ confirmed</span>' : ' <span class="sub">sending</span>') : ''}</div>
-    <div class="k">Export window</div><div class="v">${winLabel(s)} · ${inWin ? '<span class="blue">active</span>' : now < at(now, s.window_start) ? 'starts ' + hhmm12(s.window_start) : 'finished for today'}</div>
+    <div class="k">Export window</div><div class="v">${winLabel(s)} · ${s.export_enabled === false ? '<span class="orange">paused</span>' : inWin ? '<span class="blue">active</span>' : now < at(now, s.window_start) ? 'starts ' + hhmm12(s.window_start) : 'finished for today'}</div>
     <div class="k">Stop SoC</div><div class="v">${socTxt(effStop(d))}${d.reserve.extra ? ` <span class="xset">(+${d.reserve.extra}% extra tonight)</span>` : ''} <span class="sub">(${{smart: 'smart', learning: 'fixed · learning', fixed: 'fixed'}[d.reserve.source]})</span></div>
     <div class="k">Min SoC</div><div class="v">${s.floor_soc}%</div>
     ${d.error ? `<div class="k">Last error</div><div class="v orange">${esc(d.error)}</div>` : ''}`);
@@ -460,6 +466,9 @@ function renderControl() {
     set('k-ovr', `<span>${ml} ${ov.until ? `until ${tm(ov.until)} · ${dur(ov.until - d.now)} left` : '· no time limit'}</span><button id="k-auto">Back to Auto</button>`);
     $('k-auto').onclick = () => act(() => api('/api/override', {mode: 'auto'}), () => { K.mode = 'auto'; });
   }
+  const ex = s.export_enabled !== false;
+  $('ex-switch').classList.toggle('on', ex);
+  set('ex-sub', ex ? `On: forced discharge ${winLabel(s)}, down to the stop SoC.` : 'Paused: Auto stays on, with self-consumption at all times. Nothing is exported from the battery.');
   if (!K.formFilled) fillForm(s);
 }
 async function act(fn, after) {
@@ -472,6 +481,10 @@ $('k-switch').onclick = () => {
   act(() => api('/api/control', {enabled: !on}), () => { K.mode = 'auto'; });
 };
 $('k-start').onclick = () => act(() => api('/api/override', {mode: K.mode, minutes: K.dur}));
+$('ex-switch').onclick = () => {
+  const ex = LIVE && LIVE.settings.export_enabled !== false;
+  act(() => api('/api/settings', {export_enabled: !ex}));
+};
 $('k-kill').onclick = () => act(() => api('/api/control', {enabled: false}), () => { K.mode = 'auto'; });
 
 function fillForm(s) {

@@ -357,7 +357,8 @@ class RemoteLink:
             "settings": {k: s[k] for k in ("window_start", "window_end", "battery_kwh", "floor_soc", "stop_soc",
                                            "max_power", "export_tariffs", "export_default", "tonight_extra",
                                            "reserve_mode", "plan_name", "import_tariffs", "import_default",
-                                           "supply_daily", "reserve_until", "learn_nights", "reserve_buffer_kwh")},
+                                           "supply_daily", "reserve_until", "learn_nights", "reserve_buffer_kwh",
+                                           "export_enabled", "charge_power")},
             "actions": [{k: x[k] for k in ("ts", "who", "action", "why", "ok")} for x in self.db.actions(10)],
             "app": self.updater.status() if getattr(self, "updater", None) else None,   # hub software version / updates
             "modules": [{k: v for k, v in m.items() if k not in ("file", "last")} for m in self.modhost.listing()]

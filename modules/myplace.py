@@ -15,8 +15,10 @@ Solar aircon (the main rule): heat or cool the house on your own solar, pulling 
     aircon a few minutes to ramp down, then eases the set temp, then turns it off.
   - Learning: your house's draw without the aircon (per hour of day), the aircon's own draw (by mode and outside
     temperature), and your panels' output per hour against the forecast sunshine.
-Export window: ease the aircon off (or turn it off) during the export window. Night: turn it off near the stop SoC.
-It only undoes what it did itself; if you change the aircon by hand, it leaves it alone until that rule ends.
+Export window: ease the aircon off (or turn it off) during the export window. Night: lower the setpoint, then turn it off, if it would run the battery to min SoC before morning
+(learned overnight load).
+It only undoes what it did itself. Aircon turned on by hand is watched with the same cut-out rules during the solar
+period; turning it back on after a cut-out (tablet or MyPlace app) overrides Sundown until the end of the solar period.
 Test mode (on by default) logs what it would do without touching the aircon.
 """
 import json
@@ -29,7 +31,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-RULE_NAMES = {"solar": "solar", "window": "export window", "night": "low battery", "topup": "evening top-up"}
+RULE_NAMES = {"solar": "solar", "window": "export window", "night": "overnight battery", "topup": "evening top-up"}
 FACING = {"north": 0, "north-east": 45, "east": 90, "south-east": 135, "south": 180,
           "south-west": 225, "west": 270, "north-west": 315}          # compass bearing the panels face
 SUNNY = ("sunny", "mostly_sunny", "clear", "mostly_clear")
@@ -123,6 +125,7 @@ MODULE = {
         {"key": "zones", "label": "Zones", "type": "text", "default": "",
          "hint": "Leave blank to use every room with a sensor. To choose rooms, list them by name. Add + or − degrees for a room that should run warmer or cooler, for example: Lounge Room, Study -1"},
         {"key": "smart", "label": "Only use surplus the battery can spare (it must still reach 100% by sunset)", "type": "bool", "default": True},
+        {"key": "watch_manual", "label": "Cut out aircon turned on by hand if it draws from the grid or battery. Turn it back on to override until the end of the solar period.", "type": "bool", "default": True},
         {"key": "cool_outside", "label": "Cool if forecast max ≥", "type": "number", "default": 27, "min": 15, "max": 45, "unit": "°C", "advanced": True},
         {"key": "heat_outside", "label": "Heat if forecast max ≤", "type": "number", "default": 16, "min": 0, "max": 30, "unit": "°C", "advanced": True},
         {"key": "close_others", "label": "Close the other zones while running", "type": "bool", "default": False, "advanced": True},
@@ -156,9 +159,10 @@ MODULE = {
         {"key": "win_cool", "label": "Cooling setpoint", "type": "number", "default": 25, "min": 18, "max": 30, "unit": "°C"},
         {"key": "win_heat", "label": "Heating setpoint", "type": "number", "default": 18, "min": 10, "max": 26, "unit": "°C"},
 
-        {"type": "heading", "label": "Low battery"},
-        {"key": "night_on", "label": "Turn the aircon off when the battery nears stop SoC, to avoid grid import", "type": "bool", "default": False},
-        {"key": "night_margin", "label": "Margin above stop SoC", "type": "number", "default": 5, "min": 0, "max": 30, "unit": "%"},
+        {"type": "heading", "label": "Overnight battery protection"},
+        {"key": "night_on", "label": "If the aircon would run the battery down to min SoC before morning: lower the setpoint first, then turn it off. Turn it back on to override until morning.", "type": "bool", "default": False},
+        {"key": "night_keep", "label": "Spare at sunrise", "type": "number", "default": 1, "min": 0, "max": 10, "unit": "kWh",
+         "hint": "Kept above min SoC at the end of the night, on top of the learned overnight load."},
     ],
 }
 
@@ -284,8 +288,8 @@ class BOM:
 
 
 class Module:
-    actions = {"find": "Find tablet", "off": "Turn aircon off", "relearn": "Relearn from history",
-               "check": "Forecast check"}
+    actions = {"find": "Find tablet", "off": "Turn aircon off", "override": "Override until end of solar period",
+               "relearn": "Relearn from history", "check": "Forecast check"}
 
     def __init__(self, ctx):
         self.info, self.zones, self.err = None, {}, None
@@ -313,6 +317,13 @@ class Module:
         self.drift_day = None
         self.topup_plan = None
         self.topup_end = 0
+        self.just_on = False
+        self.prev_on = None      # aircon state last tick (to spot it being switched on)
+        self.manual = False      # running because someone turned it on by hand
+        self.mcut = False        # we cut out a manual run (and it hasn't been off since)
+        self.cut_at = 0          # when Sundown last turned the aircon off
+        self.override_until = 0  # turned back on by hand after a cut-out: leave it alone until then
+        self.night_info = None   # overnight battery check: spare kWh, house kWh, hours left, aircon kW
 
     # ---------- tablet ----------
     def url(self, ctx, path):
@@ -334,6 +345,8 @@ class Module:
         desc = self.describe(change, zones)
         if not desc:
             return
+        if change.get("state") == "off" and not self.test:
+            self.prev_on = False     # so switching it straight back on is seen as "turned on by hand"
         off = change.get("state") == "off"
         if self.test:
             ctx.log("Test mode: would turn the aircon off" + desc[3:] if off else f"Test mode: would set the aircon to {desc}", why)
@@ -907,6 +920,58 @@ class Module:
             t = nxt
         return above - house - float(c["margin_kwh"]), house
 
+    def night_battery(self, ctx, r, now):
+        """Overnight: kWh above min SoC after the house's learned load until morning and the spare,
+        plus the hours left. Below zero the house alone would reach the grid."""
+        c, s, d = ctx.config, ctx.settings, self.learnt(ctx)
+        cap = float(s["battery_kwh"])
+        above = cap * (r["soc"] - float(s["floor_soc"])) / 100
+        rh, rm = map(int, s["reserve_until"].split(":"))
+        end = (now + timedelta(days=1) if now.hour >= 12 else now).replace(hour=rh, minute=rm, second=0, microsecond=0)
+        t, house = now, 0.0
+        while t < end:
+            nxt = min(t.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
+            house += (d["base"].get(t.strftime("%H")) or 400) / 1000 * (nxt - t).total_seconds() / 3600
+            t = nxt
+        return above - house - float(c.get("night_keep", 1)), house, (end - now).total_seconds() / 3600
+
+    def night_short(self, ctx, r, now):
+        """True if the aircon, running as it is, would take the battery to min SoC before morning."""
+        mode = self.info.get("mode")
+        spare, house, hours = self.night_battery(ctx, r, now)
+        draw = self.ac_draw(ctx, mode if mode in ("heat", "cool") else "heat", self.outside(now)) / 1000
+        self.night_info = {"spare": spare, "house": house, "hours": hours, "draw": draw}
+        return spare < draw * hours
+
+    def night_rule(self, ctx, r, now):
+        """Battery protection overnight: lower the setpoint when the aircon can't run till morning on the
+        battery, turn it off when the battery only covers the house."""
+        if self.info.get("state") != "on":
+            return
+        c = ctx.config
+        self.night_short(ctx, r, now)
+        n = self.night_info
+        until = ctx.settings["reserve_until"]
+        hrs = max(0.0, n["spare"] / n["draw"]) if n["draw"] else 0
+        self.plan = {"mode": None, "why": f"Overnight: the battery can run the aircon for about {hrs:.1f} h of the "
+                                          f"{n['hours']:.1f} h until {until}, after the house's usual load."}
+        if n["spare"] <= 0:
+            self.apply(ctx, "night", {"state": "off"},
+                       f"Battery at {r['soc']:.0f}% only covers the house until {until} ({n['house']:.1f} kWh). "
+                       f"Turned the aircon off to avoid grid import. Turn it back on to override until morning.")
+            self.before = None             # don't turn it back on in the morning
+            self.cut_at = time.time()
+            return
+        mode, sp = self.info.get("mode"), self.info.get("setTemp")
+        target = float(c["night_min"]) if mode == "heat" else float(c["night_max"]) if mode == "cool" else None
+        if target is None or sp is None or (self.set or {}).get("setTemp") == target:
+            return
+        if (mode == "heat" and sp > target) or (mode == "cool" and sp < target):
+            run = n["spare"] / n["draw"] if n["draw"] else 0
+            self.apply(ctx, "night", {"setTemp": target},
+                       f"The battery can run the aircon for about {run:.1f} h, not until {until}. "
+                       f"Setpoint changed to {target:g}° to stretch it.")
+
     def topup_rule(self, ctx, r, now, window):
         """Evening: the house has drifted out of the night range -> a short run from the battery, if it can
         afford it. True while running."""
@@ -998,6 +1063,7 @@ class Module:
                         self.apply(ctx, "solar", {"state": "off"}, why_off)
                         self.did, self.before, self.zbefore, self.set, self.zset = None, None, None, None, {}
                         self.stopped, self.eased, self.bad_since = time.time(), False, None
+                        self.cut_at = self.stopped
                         return False
             else:
                 self.bad_since = None
@@ -1043,6 +1109,9 @@ class Module:
                         f"same Wi-Fi.")
             raise RuntimeError(f"{self.err} ({e})")
         on = info.get("state") == "on"
+        self.just_on, self.prev_on = on and self.prev_on is False, on
+        if not on:
+            self.manual = self.mcut = False
         if on and not self.on_since:
             self.on_since, self.off_since = time.time(), None
         elif not on and not self.off_since:
@@ -1070,13 +1139,19 @@ class Module:
 
         # you changed it by hand after we did: leave it alone until that rule ends
         if self.did and self.changed_by_hand():
-            ctx.log("Aircon changed by hand", f"Sundown will leave it alone until the {RULE_NAMES.get(self.did, self.did)} rule ends.")
-            self.hands_off, self.did, self.before, self.zbefore, self.set, self.zset = self.did, None, None, None, None, {}
+            if self.did == "solar" and c.get("watch_manual", True):
+                ctx.log("Aircon changed by hand", "Now treated as a manual run: it is cut out if the house draws from the grid "
+                        "or battery. Turn it back on after a cut-out to override.")
+                self.did, self.before, self.zbefore, self.set, self.zset = None, None, None, None, {}
+            else:
+                ctx.log("Aircon changed by hand", f"Sundown will leave it alone until the {RULE_NAMES.get(self.did, self.did)} rule ends.")
+                self.hands_off, self.did, self.before, self.zbefore, self.set, self.zset = self.did, None, None, None, None, {}
 
         stop = ctx.stop_soc
         window = ctx.in_window()
         hm = now.strftime("%H:%M")
-        night = c["night_on"] and not window and r["soc"] <= stop + c["night_margin"] and not self._daytime(ctx, hm)
+        night = (c["night_on"] and not window and not self._daytime(ctx, hm) and self.did != "topup"
+                 and (self.did == "night" or (self.info.get("state") == "on" and self.night_short(ctx, r, now))))
         win = c["win_on"] and window
         if night or win:
             want = "night" if night else "window"
@@ -1090,11 +1165,15 @@ class Module:
         if self.hands_off and self.hands_off != want:
             self.hands_off = None          # the rule you overrode has ended
         if want and want == self.hands_off:
+            self.plan = {"mode": None, "why": "Override: Sundown leaves the aircon alone until "
+                         + (f"{ctx.settings['reserve_until']}." if want == "night" else f"the {RULE_NAMES.get(want, want)} rule ends.")}
             return
 
         if not want:
             if self.did and self.did not in ("solar", "topup"):
                 self.undo(ctx, f"{self.did} rule ended")
+            if self.did is None and self.manual_rule(ctx, r, now, window):
+                return
             if self.did != "topup" and self.solar_rule(ctx, r, now, window):
                 return
             if self.did == "solar":
@@ -1107,13 +1186,13 @@ class Module:
 
         if self.did and self.did != want:
             self.undo(ctx, f"{self.did} rule ended")
+        if want == "night":
+            self.night_rule(ctx, r, now)
+            return
         if want == self.did:
             return
         on = self.info.get("state") == "on"
-        if want == "night" and on:
-            self.apply(ctx, "night", {"state": "off"}, f"Battery at {r['soc']:.0f}%, close to the stop SoC of {stop:.0f}%.")
-            self.before = None             # don't turn it back on in the morning
-        elif want == "window" and on:
+        if want == "window" and on:
             mode = self.info.get("mode")
             if c["win_action"] == "turn off":
                 self.apply(ctx, "window", {"state": "off"}, "Export window: forced discharge running.")
@@ -1121,6 +1200,51 @@ class Module:
                 self.apply(ctx, "window", {"setTemp": c["win_cool"]}, "Export window: reducing the aircon.")
             elif mode == "heat" and self.info.get("setTemp", 0) > c["win_heat"]:
                 self.apply(ctx, "window", {"setTemp": c["win_heat"]}, "Export window: reducing the aircon.")
+
+    def solar_end(self, ctx, now):
+        """End of today's solar period (or midnight if it has already passed)."""
+        h, m = map(int, ctx.config["solar_to"].split(":"))
+        end = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        return (end if end > now else now.replace(hour=23, minute=59, second=59)).timestamp()
+
+    def manual_rule(self, ctx, r, now, window):
+        """Aircon switched on by hand (not by Sundown). True if it is on, so the other rules leave it alone.
+        In the solar period it is cut out like a solar run; switching it back on after a cut-out overrides."""
+        c = ctx.config
+        t = time.time()
+        if t < self.override_until:          # override: no solar starts or cut-outs, on or off
+            self.plan = {"mode": None, "why": f"Override: Sundown leaves the aircon alone until "
+                                             f"{datetime.fromtimestamp(self.override_until):%H:%M}."}
+            return True
+        if self.info.get("state") != "on":
+            return False
+        if self.just_on:
+            self.manual, self.mcut, self.bad_since = True, False, None
+            if self.cut_at and datetime.fromtimestamp(self.cut_at).date() == now.date():
+                self.override_until = self.solar_end(ctx, now)
+                ctx.log("Aircon override", f"Turned back on by hand after a cut-out. Sundown leaves it alone until "
+                        f"{datetime.fromtimestamp(self.override_until):%H:%M}.")
+        self.manual = True
+        if t < self.override_until:
+            return True
+        hm = now.strftime("%H:%M")
+        if not c.get("watch_manual", True) or window or self.mcut or not (c["solar_from"] <= hm < c["solar_to"]):
+            self.plan = {"mode": None, "why": "Turned on by hand. Sundown is not controlling it."}
+            return True
+        deficit = max(0, -r["grid"]) + max(0, -r["bat"])
+        self.plan = {"mode": None, "why": f"Turned on by hand. It is cut out if the house draws more than "
+                                          f"{c['cut_import']:g} W from the grid and battery for {c['grace']:g} min."}
+        if deficit <= c["cut_import"]:
+            self.bad_since = None
+            return True
+        self.bad_since = self.bad_since or t
+        if t - self.bad_since >= c["grace"] * 60:
+            self.send(ctx, {"state": "off"}, f"Aircon turned on by hand, but the house drew {deficit:.0f} W from the grid "
+                      f"and battery for {c['grace']:g} min. Turned it off. Turn it back on to override until "
+                      f"{datetime.fromtimestamp(self.solar_end(ctx, now)):%H:%M}.")
+            self.cut_at = self.stopped = t
+            self.mcut, self.bad_since = True, None
+        return True
 
     @staticmethod
     def _daytime(ctx, hm):
@@ -1145,6 +1269,13 @@ class Module:
             self.did = self.before = self.zbefore = self.set = None
             self.zset, self.stopped = {}, time.time()
             self.read(ctx)
+        elif name == "override":
+            self.override_until = self.solar_end(ctx, ctx.now())
+            if self.did == "solar":
+                self.did = self.before = self.zbefore = self.set = None
+                self.zset = {}
+            self.manual = self.info is not None and self.info.get("state") == "on"
+            ctx.log("Aircon override", f"Sundown leaves the aircon alone until {datetime.fromtimestamp(self.override_until):%H:%M}.")
         elif name == "relearn":
             self.wx.get(ctx.config)
             self.relearn(ctx)

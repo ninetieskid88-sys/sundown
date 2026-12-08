@@ -168,12 +168,17 @@
     <div class="card" id="sell">
       <div class="lbl">Export and reserve</div>
       <div class="sub" style="margin-top:4px">Export window, discharge power, and the SoC held back for the overnight load.</div>
+      <div class="exrow">
+        <div><div class="exh">Export</div><div class="sub" id="ex-sub">&nbsp;</div></div>
+        <button class="switch" id="ex-switch" type="button" aria-label="Export on/off"><span></span></button>
+      </div>
       <form id="s-form">
         <div class="fsec">Export window</div>
         <div class="form">
           <label>From<input type="time" name="window_start" step="60"></label>
           <label>To<input type="time" name="window_end" step="60"></label>
-          <label>Discharge power (W)<input type="number" name="max_power" min="100" max="10000" step="100"><span class="fh">Forced discharge setpoint</span></label>
+          <label>Discharge power (W)<input type="number" name="max_power" min="100" max="10000" step="100"><span class="fh">Export window and Discharge mode</span></label>
+          <label>Charge power (W)<input type="number" name="charge_power" min="100" max="10000" step="100"><span class="fh">Charge mode</span></label>
         </div>
         <div class="fsec">Stop SoC</div>
         <div class="seg" id="rv-mode" style="margin-top:8px"><button type="button" data-v="smart">Smart (learned)</button><button type="button" data-v="fixed">Fixed</button></div>

@@ -291,10 +291,10 @@ def api_update():
 
 
 # ---------- control ----------
-NUMERIC = {"stop_soc", "floor_soc", "max_power", "battery_kwh", "export_default", "import_default", "supply_daily",
+NUMERIC = {"stop_soc", "floor_soc", "max_power", "charge_power", "battery_kwh", "export_default", "import_default", "supply_daily",
            "learn_nights", "reserve_buffer_kwh"}
 TARIFFS = {"export_tariffs", "import_tariffs"}
-EDITABLE = NUMERIC | TARIFFS | {"window_start", "window_end", "reserve_until", "reserve_mode", "learn_then_auto", "plan_name", "auto_update",
+EDITABLE = NUMERIC | TARIFFS | {"window_start", "window_end", "reserve_until", "reserve_mode", "learn_then_auto", "plan_name", "auto_update", "export_enabled",
                                  "setup_done"}
 HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -334,6 +334,8 @@ def describe_change(k, old, new):
     if k in TARIFFS:
         f = lambda l: "; ".join(f"{p['name']} {p['start']}-{p['end']} {p['days']} {p['rate'] * 100:g}c" for p in l) or "none"
         return f"{k}: {f(new)}"
+    if k == "export_enabled":
+        return "export on" if new else "export paused"
     return f"{k} {old} → {new}"
 
 
@@ -354,7 +356,7 @@ def api_settings():
         for k in ch:
             if k in NUMERIC:
                 ch[k] = float(ch[k])
-                if k in ("stop_soc", "floor_soc", "max_power", "learn_nights"):
+                if k in ("stop_soc", "floor_soc", "max_power", "charge_power", "learn_nights"):
                     ch[k] = int(ch[k])
             elif k in TARIFFS:
                 ch[k] = clean_tariffs(ch[k], "Sell" if k == "export_tariffs" else "Buy")
@@ -371,6 +373,8 @@ def api_settings():
         ch["setup_done"] = bool(ch["setup_done"])
     if "auto_update" in ch:
         ch["auto_update"] = bool(ch["auto_update"])
+    if "export_enabled" in ch:
+        ch["export_enabled"] = s["export_enabled"] = bool(ch["export_enabled"])
     if "plan_name" in ch:
         ch["plan_name"] = s["plan_name"] = str(ch["plan_name"])[:100]
     if s["reserve_mode"] not in ("fixed", "smart"):
@@ -387,7 +391,9 @@ def api_settings():
     if not (5 <= s["floor_soc"] <= 100 and s["floor_soc"] <= s["stop_soc"] <= 100):
         return bad("Stop SoC must be between min SoC and 100%, and min SoC at least 5%.")
     if not 100 <= s["max_power"] <= 10000:
-        return bad("max power must be 100–10000 W")
+        return bad("Discharge power must be 100–10000 W.")
+    if not 100 <= s["charge_power"] <= 10000:
+        return bad("Charge power must be 100–10000 W.")
     if not 1 <= s["battery_kwh"] <= 100:
         return bad("battery size 1–100 kWh")
     for k, lbl in (("export_default", "sell price"), ("import_default", "buy price"), ("supply_daily", "supply charge")):

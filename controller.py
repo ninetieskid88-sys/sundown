@@ -11,6 +11,9 @@ MODES = ("auto", "self", "sell", "charge", "hold")
 
 
 def in_window(now, s):
+    """True during the export window, and only while export is switched on."""
+    if not s.get("export_enabled", True):
+        return False
     t = now.strftime("%H:%M")
     return s["window_start"] <= t < s["window_end"]
 
@@ -150,7 +153,8 @@ class Controller:
             if mode == "sell":
                 return (("discharge", P), who, why_m) if room else (("self",), who, f"{why_m}: at stop SoC {stop}%")
             if mode == "charge":
-                return (("charge", P), who, why_m) if soc < 100 else (("self",), who, f"{why_m}: battery full")
+                Pc = min(int(s["charge_power"]), int(mr["power"])) if mr.get("power") else int(s["charge_power"])
+                return (("charge", Pc), who, why_m) if soc < 100 else (("self",), who, f"{why_m}: battery full")
             if mode == "hold":
                 return ("stop",), who, why_m
             return ("self",), who, why_m
@@ -163,7 +167,7 @@ class Controller:
         if mode == "sell":
             return (("discharge", P), who, "manual discharge") if room else (("self",), who, f"manual discharge: at stop SoC {stop}%")
         if mode == "charge":
-            return (("charge", P), who, "manual charge") if soc < 100 else (("self",), who, "charge: battery full")
+            return (("charge", int(s["charge_power"])), who, "manual charge") if soc < 100 else (("self",), who, "charge: battery full")
         if mode == "hold":
             return ("stop",), who, "manual hold"
         return ("self",), who, "manual self-use"

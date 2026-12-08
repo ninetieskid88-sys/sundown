@@ -39,7 +39,7 @@ export function renderNow() {
   $('n-status').className = 'status ' + cls; set('n-statusText', txt);
   const ws = at(now, s.window_start), we = at(now, s.window_end);
   set('n-until', !S.control_enabled ? '' : S.override ? (S.override.until ? 'until ' + new Date(S.override.until * 1000).toLocaleTimeString('en-AU', {hour: 'numeric', minute: '2-digit'}) : 'no time limit')
-    : now < ws ? `export from ${hhmm12(s.window_start)}` : now < we ? `until ${hhmm12(s.window_end)}` : '');
+    : s.export_enabled === false ? 'export paused' : now < ws ? `export from ${hhmm12(s.window_start)}` : now < we ? `until ${hhmm12(s.window_end)}` : '');
   updateScene();
   renderMods(S);
   const stale = invStale(S);
@@ -53,6 +53,7 @@ export function renderNow() {
   const n = S.tonight || {}, stop = rv.stop ?? s.stop_soc;
   let line1;
   if (!S.control_enabled) line1 = 'Automatic control is off. The inverter runs in self-consumption with no forced export.';
+  else if (s.export_enabled === false) line1 = 'Export paused. Automatic control is on, with self-consumption at all times.';
   else if (now < ws) line1 = `Forced discharge from <b>${hhmm12(s.window_start)}</b> down to <b>${Math.round(stop)}%</b>, then self-consumption overnight.`;
   else if (now < we) line1 = `Discharging to <b>${Math.round(stop)}%</b> until ${hhmm12(s.window_end)}, then self-consumption overnight. Earned so far tonight: <b class="blue">${money(n.usd || 0)}</b>.`;
   else line1 = `Export window finished: <b class="blue">${money(n.usd || 0)}</b> for ${kwh(n.kwh)}. Self-consumption until morning.`;
@@ -106,7 +107,7 @@ export function renderTonight() {
     let mode = 'self';
     if (ctl) {
       if (ov && (!ov.until || ov.until > t0)) mode = ov.mode === 'sell' ? 'sell' : ov.mode === 'hold' ? 'hold' : ov.mode === 'charge' ? 'charge' : 'self';
-      else if (hm >= s.window_start && hm < s.window_end) mode = 'sell';
+      else if (s.export_enabled !== false && hm >= s.window_start && hm < s.window_end) mode = 'sell';
     }
     let exp = 0, imp = 0;
     if (mode === 'sell' && soc > stopK + 0.01) {
@@ -161,10 +162,10 @@ export function renderTonight() {
   // summary
   const days = prof.days, avgN = pref('avgDays', '30');
   const weS = at(wsD, s.window_end) / 1000;
-  if (nowS < weS && ctl) {
+  if (nowS < weS && ctl && s.export_enabled !== false) {
     set('tn-sell', `<div class="tl">Remaining export</div><div class="tv">${kwh(toSell)} · <span class="blue">${money(toSellUsd, false)}</span></div><div class="ts">tonight ≈ ${kwh(soldK + toSell)} · ${money(soldUsd + toSellUsd, false)}</div>`);
   } else {
-    set('tn-sell', `<div class="tl">Exported tonight</div><div class="tv">${kwh(soldK)} · <span class="blue">${money(soldUsd, false)}</span></div><div class="ts">${ctl ? 'window finished' : 'control off'}</div>`);
+    set('tn-sell', `<div class="tl">Exported tonight</div><div class="tv">${kwh(soldK)} · <span class="blue">${money(soldUsd, false)}</span></div><div class="ts">${!ctl ? 'control off' : s.export_enabled === false ? 'export paused' : 'window finished'}</div>`);
   }
   set('tn-night', `<div class="tl">Overnight load</div><div class="tv">≈ ${kwh(nightLoadA + nightLoadP)}</div><div class="ts">${hhmm12(ns)}–${hhmm12(ru)} · ${avgN === '365' ? '1-year' : avgN + '-day'} average${days < +avgN ? ` (${Math.round(days)} d logged)` : ''}</div>`);
   const endSoc = soc / C * 100, spare = (soc - floorK);

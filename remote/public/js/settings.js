@@ -11,7 +11,7 @@ export function applyTheme() {
 }
 
 export function initSettings() {
-  for (const id of ['e-ws', 'e-we', 'e-mode', 'e-stop', 'e-pw'])
+  for (const id of ['e-ws', 'e-we', 'e-mode', 'e-stop', 'e-pw', 'e-cp'])
     $(id).addEventListener('input', () => { E.dirty = true; renderExport(); });
   $('e-save').onclick = saveExport;
   $('set-countall').onchange = e => { localStorage.setItem('countAll', e.target.checked ? '1' : '0'); app.render(); };
@@ -40,12 +40,15 @@ export function initSettings() {
   };
   $('out').onclick = e => { e.preventDefault(); app.signOut(); };
   $('mods').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.msec')) SEC[d.dataset.sec] = d.open; }, true);
+  const editing = e => { if (e.target.closest('.pm-form, .flist, .locrow')) MODS.dirty = true; };
+  $('mods').addEventListener('focusin', editing);
+  $('mods').addEventListener('input', editing);
   $('mods').onclick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
-    if (listClick(b, (app.S && app.S.modules) || []) || locateClick(b)) return;
+    if (listClick(b, (app.S && app.S.modules) || []) || locateClick(b)) { MODS.dirty = true; return; }
     const id = b.closest('[data-mod]').dataset.mod, m = ((app.S && app.S.modules) || []).find(x => x.id === id), act = b.dataset.act;
     if (!m) return;
-    if (act === 'settings') { MODS.open[id] = !MODS.open[id]; renderModules(true); return; }
+    if (act === 'settings') { MODS.open[id] = !MODS.open[id]; MODS.dirty = false; renderModules(true); return; }
     if (act === 'toggle') {
       if (!m.enabled && (m.permissions || []).includes('inverter') && !confirm(`${m.name} can control the battery.
 
@@ -54,7 +57,7 @@ Manual modes and the safety rules take priority over it. Turn it on?`)) return;
     } else if (act === 'save') {
       const cfg = {};
       for (const f of m.settings || []) { if (!f.key) continue; const el = $(`pm-${id}-${f.key}`); if (el) cfg[f.key] = f.type === 'bool' ? el.checked : f.type === 'number' ? +el.value : f.type === 'list' ? listValue(f, el) : el.value; }
-      app.send('module', {id, config: cfg}, app.mine); MODS.open[id] = false; renderModules(true);
+      app.send('module', {id, config: cfg}, app.mine); MODS.open[id] = false; MODS.dirty = false; renderModules(true);
     } else if (act.startsWith('a:')) app.send('module', {id, action: act.slice(2)}, app.mine);
   };
   $('sw-check').onclick = () => app.send('update', {action: 'check'}, app.mine);
@@ -85,7 +88,7 @@ export function renderSettings() {
 }
 
 /* ---------- add-on modules (on/off, buttons, settings form), sent to the hub as `module` commands ---------- */
-const MODS = {open: {}};
+const MODS = {open: {}, dirty: false};   // dirty: a settings form is being edited, so live updates don't redraw it
 /* list fields (e.g. solar arrays): one block per row, the text field as its title, the rest in aligned columns */
 const capWord = o => String(o).charAt(0).toUpperCase() + String(o).slice(1);
 function listInput(x, val) {
@@ -185,7 +188,7 @@ function modForm(m) {
 function renderModules(force) {
   const S = app.S, ms = (S && S.modules) || [], mine = app.SITE === app.mine && canControl();
   $('set-mods').hidden = !mine || !S; if ($('set-mods').hidden) return;
-  if (!force && Object.values(MODS.open).some(Boolean)) return;   // don't wipe a form being edited on a live update
+  if (!force && MODS.dirty && Object.values(MODS.open).some(Boolean)) return;   // don't wipe a form being edited on a live update
   if (!S.modules) { set('mods', '<div class="empty">The hub runs an older Sundown without modules. Update it first.</div>'); return; }
   if (!ms.length) { set('mods', '<div class="empty">No modules installed on the hub.</div>'); return; }
   set('mods', ms.map(m => {
@@ -308,6 +311,7 @@ function renderExport() {
     $('e-ws').value = s.window_start; $('e-we').value = s.window_end;
     $('e-mode').value = s.reserve_mode === 'smart' ? 'smart' : 'fixed';
     $('e-stop').value = s.stop_soc; $('e-pw').value = (s.max_power / 1000).toFixed(1);
+    $('e-cp').value = ((s.charge_power || s.max_power) / 1000).toFixed(1);
   }
   const smart = $('e-mode').value === 'smart';
   $('e-stopwrap').hidden = smart;
@@ -316,6 +320,7 @@ function renderExport() {
   if (!ws || !we || ws >= we) err = 'The start time must be before the end time (same day).';
   else if (!smart && !(stop >= 5 && stop <= 100)) err = 'Stop SoC must be 5–100%.';
   else if (!(pw >= 0.1 && pw <= 10)) err = 'Discharge power must be 0.1–10 kW.';
+  else if (!(+$('e-cp').value >= 0.1 && +$('e-cp').value <= 10)) err = 'Charge power must be 0.1–10 kW.';
   let note = err ? `<span class="orange">${err}</span>` : '';
   if (!err) {
     const kw = smart ? null : Math.max(0, (S.reading.soc - stop) / 100 * cap());
@@ -332,6 +337,6 @@ function saveExport() {
   const lower = !smart && st < fl;
   if (lower && !confirm(`Set stop SoC to ${st}%? That is below the ${fl}% min SoC.\n\nThis lowers the app's min SoC to ${st}%. The min SoC set in the inverter (iSolarCloud) still applies.`)) return;
   app.send('export', {lower_floor: lower, window_start: $('e-ws').value, window_end: $('e-we').value,
-    max_power: Math.round(+$('e-pw').value * 1000), stop: smart ? 'smart' : st});
+    max_power: Math.round(+$('e-pw').value * 1000), charge_power: Math.round(+$('e-cp').value * 1000), stop: smart ? 'smart' : st});
   setTimeout(() => { E.dirty = false; renderExport(); }, 4000);
 }
