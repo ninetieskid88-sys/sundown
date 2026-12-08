@@ -881,19 +881,26 @@ function modForm(m) {
     </details>`;
   }).join('');
 }
+/* module card: headline, then one fact per line, then rooms and average use */
+const modActs = m => Array.isArray(m.actions) ? m.actions : Object.entries(m.actions || {}).map(([id, label]) => ({id, label}));
+function modStatus(st) {
+  const ls = st.lines && st.lines.length ? st.lines : [st.text];
+  return `<div class="mline mhl">${esc(ls[0])}</div>` + ls.slice(1).map(l => `<div class="mline">${esc(l)}</div>`).join('')
+    + (st.temps && st.temps.length ? `<div class="mline sub">${st.temps.map(esc).join(' · ')}</div>` : '')
+    + (st.use ? `<div class="mline sub">${esc(st.use)}</div>` : '');
+}
 function renderModules() {
   if (!MOD.list.length) { set('mod-list', '<div class="sub" style="margin-top:10px">No add-ons installed. Add-on files go in <b>modules_local/</b>.</div>'); return; }
   set('mod-list', MOD.list.map(m => {
-    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.status && m.status.text ? esc(m.status.text) + (m.status.temps && m.status.temps.length ? `<br><span class="sub">${m.status.temps.map(esc).join(' · ')}</span>` : '')
-      + (m.status.use ? `<br><span class="sub">${esc(m.status.use)}</span>` : '') : (m.enabled ? 'Starting' : 'Off');
+    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.status && m.status.text ? modStatus(m.status) : (m.enabled ? 'Starting' : 'Off');
     const open = MOD.open[m.id];
     return `<div class="mod" data-mod="${esc(m.id)}">
       <div class="mhead"><div><div class="mname">${esc(m.name)}</div><div class="sub">${esc(m.description)}</div>
         ${m.permissions.includes('inverter') ? '<span class="perm">Can control the battery</span>' : ''}
         <div class="mst">${st}</div></div>
         <button class="switch ${m.enabled ? 'on' : ''}" data-act="toggle" aria-label="${esc(m.name)} on/off"><span></span></button></div>
-      <div class="mbtns">${Object.entries(m.actions || {}).map(([k, l]) => `<button class="btn sm" data-act="a:${esc(k)}"${m.enabled ? '' : ' disabled'}>${esc(l)}</button>`).join('')}
-        <button class="btn sm" data-act="settings">${open ? 'Close settings' : 'Settings'}</button></div>
+      <div class="mgrid">${modActs(m).map(a => `<button class="btn sm" data-act="a:${esc(a.id)}"${m.enabled ? '' : ' disabled'}>${esc(a.label)}</button>`).join('')}</div>
+      <button class="mset" data-act="settings">${open ? 'Hide settings' : 'Settings'}<span class="chev${open ? ' up' : ''}"></span></button>
       ${open ? `<div class="mform">${modForm(m)}</div>
         <div class="mbtns"><button class="btn sm blue" data-act="save">Save settings</button><span class="sub" id="mm-${esc(m.id)}"></span></div>` : ''}
     </div>`;

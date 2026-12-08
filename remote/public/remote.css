@@ -180,3 +180,13 @@ button.modrow::after{content:'›';position:absolute;right:2px;top:50%;transform
 .pm-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .pm-form{grid-template-columns:1fr 1fr}.pm-form .mh{grid-column:1/-1;font-weight:650;font-size:13.5px;margin-top:8px}
 .pm-form .check{grid-column:1/-1;margin-top:2px}
+/* module card: status lines, equal action buttons, settings row */
+.pm-st{margin-top:8px;display:flex;flex-direction:column;gap:3px}
+.pm-head .mt .pm-st span.pm-l{white-space:normal;overflow:visible;font-size:13px;color:var(--ink);line-height:1.35}
+.pm-head .mt .pm-st span.pm-hl{font-weight:600;font-size:14px}
+.pm-head .mt .pm-st span.pm-sub{color:var(--ink2);font-size:12.5px}
+.pm-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.pm-grid .btn{width:100%;justify-content:center;text-align:center;white-space:normal;line-height:1.2;min-height:40px}
+.pm-set,.mset{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px;padding:12px 2px;background:none;border:0;border-top:1px solid var(--line);font:inherit;font-size:14px;font-weight:600;color:inherit;cursor:pointer}
+.chev{width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin-right:6px;opacity:.6}
+.chev.up{transform:rotate(-135deg)}

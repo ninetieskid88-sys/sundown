@@ -288,8 +288,8 @@ class BOM:
 
 
 class Module:
-    actions = {"find": "Find tablet", "off": "Turn aircon off", "override": "Override until end of solar period",
-               "relearn": "Relearn from history", "check": "Forecast check"}
+    actions = {"off": "Turn off", "override": "Override until solar end", "check": "Forecast check",
+               "relearn": "Relearn from history", "find": "Find tablet"}
 
     def __init__(self, ctx):
         self.info, self.zones, self.err = None, {}, None
@@ -685,10 +685,10 @@ class Module:
             n = sum(d["ac_n"][k] for k in ks)
             if n:
                 avg = sum(d["ac"][k] * d["ac_n"][k] for k in ks) / n / 1000
-                out.append(f"{word} {avg:.1f} kWh/h ({n} run{'s' if n > 1 else ''})")
+                out.append(f"{word} use {avg:.1f} kWh/h ({n} run{'s' if n > 1 else ''})")
             else:
-                out.append(f"{word} not measured yet ({rated / 1000:.1f} kWh/h assumed)")
-        return "Average use: " + " · ".join(out)
+                out.append(f"{word} use not measured yet")
+        return " · ".join(out)
 
     def end_run(self, d):
         """The aircon went off: fold this run's average draw into what's learned."""
@@ -1380,4 +1380,4 @@ class Module:
             bits.append(f"Outside {out:.1f}°")
         if self.test:
             bits.append("Test mode: the aircon is not being changed")
-        return {"text": " · ".join(bits), "temps": temps[:6], "use": self.uses, "ok": True}
+        return {"text": " · ".join(bits), "lines": bits, "temps": temps[:6], "use": self.uses, "ok": True}

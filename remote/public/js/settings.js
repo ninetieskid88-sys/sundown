@@ -192,6 +192,13 @@ export function openModule(id) {
   MODS.open[id] = true; MODS.dirty = false; renderModules(true);
   setTimeout(() => { const el = document.querySelector(`#mods [data-mod="${CSS.escape(id)}"]`); if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 60);
 }
+const modActs = m => Array.isArray(m.actions) ? m.actions : Object.entries(m.actions || {}).map(([id, label]) => ({id, label}));
+function modStatus(st) {
+  const ls = st.lines && st.lines.length ? st.lines : [st.text];
+  return `<span class="pm-l pm-hl">${esc(ls[0])}</span>` + ls.slice(1).map(l => `<span class="pm-l">${esc(l)}</span>`).join('')
+    + (st.temps && st.temps.length ? `<span class="pm-l pm-sub">${st.temps.map(esc).join(' · ')}</span>` : '')
+    + (st.use ? `<span class="pm-l pm-sub">${esc(st.use)}</span>` : '');
+}
 function renderModules(force) {
   const S = app.S, ms = (S && S.modules) || [], mine = app.SITE === app.mine && canControl();
   $('set-mods').hidden = !mine || !S; if ($('set-mods').hidden) return;
@@ -199,16 +206,15 @@ function renderModules(force) {
   if (!S.modules) { set('mods', '<div class="empty">The hub runs an older Sundown without modules. Update it first.</div>'); return; }
   if (!ms.length) { set('mods', '<div class="empty">No modules installed on the hub.</div>'); return; }
   set('mods', ms.map(m => {
-    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.enabled ? esc((m.status && m.status.text) || 'Starting')
-      + (m.status && m.status.use ? `<span class="pm-use">${esc(m.status.use)}</span>` : '') : 'Off';
+    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.enabled ? (m.status && m.status.text ? modStatus(m.status) : 'Starting') : 'Off';
     const open = MODS.open[m.id];
     return `<div class="pmod" data-mod="${esc(m.id)}">
       <div class="pm-head"><div class="mt"><b>${esc(m.name)}</b><span class="pm-desc">${esc(m.description || '')}</span>
         ${(m.permissions || []).includes('inverter') ? '<span class="perm">Can control your battery</span>' : ''}
-        <span class="pm-st">${st}</span></div>
+        <div class="pm-st">${st}</div></div>
         <button class="switch ${m.enabled ? 'on' : ''}" data-act="toggle" aria-label="${esc(m.name)} on/off"><span></span></button></div>
-      <div class="pm-btns">${Object.entries(m.actions || {}).map(([k, l]) => `<button class="btn sm" data-act="a:${esc(k)}"${m.enabled ? '' : ' disabled'}>${esc(l)}</button>`).join('')}
-        <button class="btn sm" data-act="settings">${open ? 'Close settings' : 'Settings'}</button></div>
+      <div class="pm-grid">${modActs(m).map(a => `<button class="btn sm" data-act="a:${esc(a.id)}"${m.enabled ? '' : ' disabled'}>${esc(a.label)}</button>`).join('')}</div>
+      <button class="pm-set" data-act="settings">${open ? 'Hide settings' : 'Settings'}<span class="chev${open ? ' up' : ''}"></span></button>
       ${open ? `<div class="mform">${modForm(m)}</div>
         <button class="btn ink" style="width:100%;margin-top:12px" data-act="save">Save settings</button>` : ''}
     </div>`;

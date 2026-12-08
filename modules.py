@@ -261,7 +261,8 @@ class ModuleHost:
             m, lv = f["meta"], self.live.get(mid) or {}
             out.append({"id": mid, "name": m.get("name", mid), "description": m.get("description", ""),
                         "permissions": m.get("permissions", []), "settings": m.get("settings", []),
-                        "actions": getattr(getattr(f["mod"], "Module", None), "actions", {}) if f["mod"] else {},
+                        "actions": [{"id": k, "label": v} for k, v in      # a list: Firestore maps don't keep order
+                                    (getattr(getattr(f["mod"], "Module", None), "actions", {}) if f["mod"] else {}).items()],
                         "file": f["file"], "enabled": self.enabled(mid), "config": self.config(mid) if f["mod"] else {},
                         "status": lv.get("status"), "error": f["error"] or lv.get("error"), "last": lv.get("last")})
         return out
