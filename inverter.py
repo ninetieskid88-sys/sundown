@@ -132,6 +132,18 @@ class Inverter:
         return {"ts": time.time(), "pv": pv, "load": load, "grid": grid, "bat": bat, "bat_raw": bat_raw,
                 "soc": bs[1] / 10, "mode": hr[0], "cmd": hr[1], "fpow": hr[2]}
 
+    def read_totals(self):
+        """The inverter's own energy counters, kWh: today's solar / battery charge / discharge, and lifetime
+        totals (solar, charge, discharge, grid import, grid export). One read of 13001-13046."""
+        with self.lock:
+            if not self.c:
+                raise ModbusError("no inverter IP set")
+            g = self._call(self.c.read_input_registers, 13001, count=46).registers
+        v = lambda a: g[a - 13001] / 10
+        u = lambda a: (g[a - 13001] + (g[a - 13000] << 16)) / 10
+        return {"ts": time.time(), "d_pv": v(13001), "d_chg": v(13039), "d_dis": v(13025),
+                "pv": u(13002), "chg": u(13040), "dis": u(13026), "imp": u(13036), "exp": u(13045)}
+
     def apply(self, target):
         """target: ('self',) | ('stop',) | ('discharge', W) | ('charge', W)"""
         with self.lock:

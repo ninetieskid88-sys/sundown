@@ -41,6 +41,59 @@ def index_sql(periods):
     return f"(CASE {whens} ELSE -1 END)"
 
 
+def rate_at(ts, periods, default):
+    """$/kWh at a moment (same rules as rate_sql)."""
+    d = datetime.fromtimestamp(ts)
+    hm, wk = d.strftime("%H:%M"), d.weekday() >= 5
+    for p in periods:
+        a, b = p["start"], p["end"]
+        if not (a <= hm < b if a < b else (hm >= a or hm < b)):
+            continue
+        if p.get("days") == "weekdays" and wk or p.get("days") == "weekends" and not wk:
+            continue
+        return float(p["rate"])
+    return float(default)
+
+
+def inverter_day(db, s, a=None):
+    """Today's totals straight from the inverter's own counters (kWh, $), or None before the first sample.
+    Solar, battery charge and discharge: the inverter's daily registers. Grid import / export: the meter's
+    lifetime totals now minus at midnight (the inverter's daily grid registers read 0 on the SH-RS).
+    House = solar + import + discharge - export - charge."""
+    a = a or day_bounds()[0]
+    rows = db.query("SELECT * FROM inv_totals WHERE ts >= ? AND ts < ? ORDER BY ts", (a - 300, a + 86400))
+    today = [r for r in rows if r["ts"] >= a]
+    if not today:
+        return None
+    last = today[-1]
+    base = rows[0] if rows[0]["ts"] < a else (today[0] if today[0]["ts"] < a + 300 else None)
+    out = {"pv": last["d_pv"], "chg": last["d_chg"], "dis": last["d_dis"], "ts": last["ts"], "grid_ok": bool(base)}
+    if base:
+        out["imp"], out["exp"] = last["imp"] - base["imp"], last["exp"] - base["exp"]
+        iu = eu = 0.0
+        for p, q in zip(rows, rows[1:]):
+            if q["ts"] < a:
+                continue
+            iu += (q["imp"] - p["imp"]) * rate_at(q["ts"], s["import_tariffs"], s["import_default"])
+            eu += (q["exp"] - p["exp"]) * rate_at(q["ts"], s["export_tariffs"], s["export_default"])
+        out["imp_usd"], out["exp_usd"] = iu, eu
+        out["load"] = out["pv"] + out["imp"] + out["dis"] - out["exp"] - out["chg"]
+    return out
+
+
+def apply_inverter_day(tot, inv):
+    """Replace Sundown's own integrated totals with the inverter's where it has them."""
+    if not inv:
+        return tot
+    tot = dict(tot)
+    for k in ("pv", "chg", "dis", "imp", "exp", "imp_usd", "exp_usd", "load"):
+        if k in inv:
+            tot[k] = round(inv[k], 4)
+    tot["net_usd"] = tot["exp_usd"] - tot["imp_usd"] - tot.get("supply_usd", 0)
+    tot["source"] = "inverter" if inv["grid_ok"] else "inverter (solar, battery)"
+    return tot
+
+
 def _rates(s):
     return rate_sql(s["export_tariffs"], s["export_default"]), rate_sql(s["import_tariffs"], s["import_default"])
 

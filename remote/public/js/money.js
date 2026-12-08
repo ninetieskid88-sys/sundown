@@ -14,7 +14,7 @@ export function renderMoney() {
   const R = range(M);
   set('m-label', R.label);
   $('m-next').disabled = M.offset >= 0;
-  if (!app.D.history) { set('m-note', 'Getting your history from the hub…'); return; }
+  if (!app.D.history) { set('m-note', 'Loading history from the hub.'); return; }
   set('m-note', '');
   const H = historyMap(), supply = app.D.history.supply_daily ?? (app.S && app.S.settings.supply_daily) ?? 0;
   const past = R.keys.filter(k => k <= R.today);
@@ -22,13 +22,13 @@ export function renderMoney() {
   const exp = sum(past, 'exp_usd'), imp = sum(past, 'imp_usd'), sup = past.length * supply, net = exp - imp - sup;
   const winUsd = sum(past, 'win_usd'), winK = sum(past, 'win_kwh'), expK = sum(past, 'exp');
   const curr = M.offset === 0;
-  set('m-netl', `${curr ? 'Net so far' : 'Net'} <span class="hint">(sold − bought − supply)</span>`);
+  set('m-netl', `${curr ? 'Net so far' : 'Net'} <span class="hint">(export − import − supply charge)</span>`);
   set('m-net', money(net)); $('m-net').className = 'hero ' + (net >= -0.005 ? 'blue' : 'orange');
-  set('m-netsub', `${money(exp, false)} sold − ${money(imp, false)} bought − ${money(sup, false)} supply (${past.length} day${past.length === 1 ? '' : 's'})`);
+  set('m-netsub', `${money(exp, false)} export − ${money(imp, false)} import − ${money(sup, false)} supply (${past.length} day${past.length === 1 ? '' : 's'})`);
   const s = app.S && app.S.settings;
   const win = s ? `${s.window_start.replace(/^0/, '')}–${s.window_end.replace(/^0/, '')}` : 'window';
-  set('m-win', `<div class="tl">Sold in window</div><div class="tv">${money(winUsd, false)}</div><div class="ts">${kwh(winK)}${winK ? ` · avg ${cents(winUsd / winK)}` : ''}</div>`);
-  set('m-other', `<div class="tl">Sold other times</div><div class="tv">${money(exp - winUsd, false)}</div><div class="ts">${kwh(Math.max(0, expK - winK))}</div>`);
+  set('m-win', `<div class="tl">Export window</div><div class="tv">${money(winUsd, false)}</div><div class="ts">${kwh(winK)}${winK ? ` · avg ${cents(winUsd / winK)}` : ''}</div>`);
+  set('m-other', `<div class="tl">Export at other times</div><div class="tv">${money(exp - winUsd, false)}</div><div class="ts">${kwh(Math.max(0, expK - winK))}</div>`);
   // daily averages over the last 30 days with data -> projection
   const last30 = Object.keys(H).filter(k => k >= iso(addDays(midnight(new Date()), -30)) && k < R.today);
   const avgNet = last30.length ? last30.reduce((a, k) => a + (H[k].exp_usd || 0) - (H[k].imp_usd || 0) - supply, 0) / last30.length : null;
@@ -36,7 +36,7 @@ export function renderMoney() {
   const left = R.keys.filter(k => k > R.today).length;
   if (curr && M.period !== 'Week' && avgNet != null && left) {
     $('m-track').hidden = false;
-    set('m-tracktxt', `On track for <b>≈ ${money(net + avgNet * left)}</b> net this ${M.period.toLowerCase()} at your ${last30.length}-day average.`);
+    set('m-tracktxt', `Projected net for this ${M.period.toLowerCase()}: <b>≈ ${money(net + avgNet * left)}</b>, at the ${last30.length}-day average.`);
   } else $('m-track').hidden = true;
   // chart: export-window earnings
   const c = COL();
@@ -52,14 +52,14 @@ export function renderMoney() {
     const ti = R.keys.indexOf(R.today);
     if (ti >= 0) nowAt = ti + 0.5;
   }
-  draw('c-money', 'bar', lab, [bar('Earned', got, c.exp, {stack: 'm'}), bar('Projected at your average', proj, c.expSoft, {stack: 'm'})],
+  draw('c-money', 'bar', lab, [bar('Earned', got, c.exp, {stack: 'm'}), bar('Projected (average)', proj, c.expSoft, {stack: 'm'})],
     opts(v => '$' + (+v).toFixed(2).replace(/\.00$/, ''), {xticks: M.period === 'Month' ? 8 : 12, now: nowAt != null ? {at: nowAt, label: 'today'} : {}, padBottom: 18}));
   set('m-cwin', win);
   // nights table
   const rows = R.keys.filter(k => H[k] && H[k].win_kwh > 0.01).reverse().slice(0, 40);
-  set('m-table', '<tr><th>Night</th><th>Battery</th><th>Sold</th><th>Earned</th></tr>' + (rows.length ? rows.map(k => {
+  set('m-table', '<tr><th>Night</th><th>SoC</th><th>Exported</th><th>Earned</th></tr>' + (rows.length ? rows.map(k => {
     const h = H[k];
     return `<tr><td>${dayName(k, {weekday: 'short', day: 'numeric'})}${k === R.today ? ' <span class="hint">so far</span>' : ''}</td>
       <td class="mute">${h.soc0 != null ? `${Math.round(h.soc0)}→${Math.round(h.soc1)}%` : ''}</td><td>${kwh(h.win_kwh)}</td><td class="blue"><b>${money(h.win_usd, false)}</b></td></tr>`;
-  }).join('') : '<tr><td colspan="4" class="empty">No export-window nights in this period.</td></tr>'));
+  }).join('') : '<tr><td colspan="4" class="empty">No export window data for this period.</td></tr>'));
 }

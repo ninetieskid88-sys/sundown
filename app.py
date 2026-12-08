@@ -29,6 +29,7 @@ import inverter as invmod
 from inverter import Inverter, ModbusError
 from remote import RemoteLink
 from updater import Updater
+from modules import ModuleHost
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for _s in (sys.stdout, sys.stderr):  # Windows consoles/log files aren't UTF-8 by default
@@ -85,6 +86,8 @@ def restart_for_update(why):
 
 updater = Updater(db, ctl, restart_for_update)
 remote.updater = updater
+modhost = ModuleHost(db, ctl)
+remote.modhost = modhost
 app = Flask(__name__, static_folder=os.path.join(HERE, "static"), static_url_path="/static")
 app.secret_key = db.private("secret_key")
 app.permanent_session_lifetime = timedelta(days=90)
@@ -195,7 +198,7 @@ def api_live():
 def api_summary():
     s = db.settings()
     a, b = stats.day_bounds()
-    today = stats.energy(db, a, b, "day", s)["total"]
+    today = stats.apply_inverter_day(stats.energy(db, a, b, "day", s)["total"], stats.inverter_day(db, s, a))
     ya, yb = a - 86400, a
     night = stats.nightly(db, ya, b, s)
     return jsonify({"today": today, "nights": night, "overnight": stats.overnight(db, s)})
@@ -253,6 +256,26 @@ def api_system():
                     "remote_error": getattr(getattr(ctl, "remote", None), "error", None),
                     "remote_push": getattr(getattr(ctl, "remote", None), "last_push", 0),
                     "update": updater.status()})
+
+
+@app.get("/api/modules")
+def api_modules():
+    return jsonify(modhost.listing())
+
+
+@app.post("/api/modules/<mid>")
+def api_module_save(mid):
+    """{"enabled": bool} and/or {"config": {...}}, or {"action": name}"""
+    b = request.get_json(force=True) or {}
+    who = db.settings()["owner_name"]
+    try:
+        if b.get("action"):
+            modhost.action(mid, b["action"], who)
+        else:
+            modhost.save(mid, b.get("enabled"), b.get("config"), who)
+    except (ValueError, TypeError) as e:
+        return bad(str(e))
+    return jsonify(modhost.listing())
 
 
 @app.post("/api/update")
@@ -362,7 +385,7 @@ def api_settings():
     if s["window_start"] >= s["window_end"]:
         return bad("window start must be before window end")
     if not (5 <= s["floor_soc"] <= 100 and s["floor_soc"] <= s["stop_soc"] <= 100):
-        return bad("need 5 ≤ floor ≤ stop SoC ≤ 100")
+        return bad("Stop SoC must be between min SoC and 100%, and min SoC at least 5%.")
     if not 100 <= s["max_power"] <= 10000:
         return bad("max power must be 100–10000 W")
     if not 1 <= s["battery_kwh"] <= 100:
@@ -548,6 +571,7 @@ if __name__ == "__main__":
     threading.Thread(target=ctl.run, daemon=True).start()
     remote.start()
     updater.start()
+    modhost.start()
     host = "127.0.0.1" if args.local_only else "0.0.0.0"
     print(f"Sundown: http://localhost:{args.port}  (inverter {inv.host or 'not set'}, db {args.db})", flush=True)
     try:

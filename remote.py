@@ -33,7 +33,7 @@ DATA_EVERY = {"recent": 300, "history": 1800, "profile": 3600}
 PROFILE_DAYS = (7, 30, 90, 180, 365)
 VIEWER_CMDS = ("refresh", "day")   # commands view-only accounts may send
 MAX_AGE = 120          # commands older than this are ignored (PC was offline when it was sent)
-CMD_TYPES = ("control", "override", "tonight", "export", "share", "update")
+CMD_TYPES = ("control", "override", "tonight", "export", "share", "update", "module")
 BUILTIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remote_config.json")
 
 
@@ -281,6 +281,18 @@ class RemoteLink:
             ok, msg = self.cmds.export(p, who)
         elif t == "share":
             ok, msg = self.cmds.share(p, who)
+        elif t == "module" and getattr(self, "modhost", None):
+            try:
+                mid = str(p.get("id", ""))
+                if p.get("action"):
+                    self.modhost.action(mid, str(p["action"]), who)
+                    ok, msg = True, "Sent"
+                else:
+                    self.modhost.save(mid, p.get("enabled"), p.get("config"), who)
+                    ok, msg = True, "Saved"
+            except (ValueError, TypeError) as e:
+                ok, msg = False, str(e)
+            self.wake.set()
         elif t == "update" and getattr(self, "updater", None):
             a = p.get("action")
             if a == "check":
@@ -327,7 +339,7 @@ class RemoteLink:
         st = self.ctl.status()
         s = self.db.settings()
         a, b = stats.day_bounds()
-        t = stats.energy(self.db, a, b, "day", s)["total"]
+        t = stats.apply_inverter_day(stats.energy(self.db, a, b, "day", s)["total"], stats.inverter_day(self.db, s, a))
         n = stats.nightly(self.db, a, b, s)
         n = n[0] if n else {}
         doc = {
@@ -348,6 +360,8 @@ class RemoteLink:
                                            "supply_daily", "reserve_until", "learn_nights", "reserve_buffer_kwh")},
             "actions": [{k: x[k] for k in ("ts", "who", "action", "why", "ok")} for x in self.db.actions(10)],
             "app": self.updater.status() if getattr(self, "updater", None) else None,   # hub software version / updates
+            "modules": [{k: v for k, v in m.items() if k not in ("file", "last")} for m in self.modhost.listing()]
+                       if getattr(self, "modhost", None) else [],   # add-on modules: settings form, config, status
         }
         self.fs("PATCH", f"sites/{self.site}", {"fields": {k: enc(v) for k, v in doc.items()}})
         self.last_push = time.time()
@@ -395,9 +409,22 @@ class RemoteLink:
         self.fs("PATCH", f"sites/{self.site}/data/{name}", {"fields": {k: enc(v) for k, v in doc.items()}})
 
     @staticmethod
-    def series(rows):
-        return {"t": [int(r["t"]) for r in rows], **{k: [int(r[k] or 0) for r in rows] for k in ("pv", "load", "grid", "bat")},
-                "soc": [round(r["soc"] or 0, 1) for r in rows]}
+    def series(rows, step=300):
+        """5-min series; a gap in the readings (hub off, no inverter) becomes a null point so charts show a break."""
+        out = {"t": [], "pv": [], "load": [], "grid": [], "bat": [], "soc": []}
+        prev = None
+        for r in rows:
+            t = int(r["t"])
+            if prev is not None and t - prev > 2 * step:
+                out["t"].append(prev + step)
+                for k in ("pv", "load", "grid", "bat", "soc"):
+                    out[k].append(None)
+            out["t"].append(t)
+            for k in ("pv", "load", "grid", "bat"):
+                out[k].append(int(r[k] or 0))
+            out["soc"].append(round(r["soc"] or 0, 1))
+            prev = t
+        return out
 
     def push_recent(self):
         """Last 31 h at 5 min: today's Usage day view and the actual part of the Tonight chart (noon -> 7 am)."""

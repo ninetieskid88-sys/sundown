@@ -39,8 +39,26 @@ export function initSettings() {
     renderMateNew();
   };
   $('out').onclick = e => { e.preventDefault(); app.signOut(); };
+  $('mods').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.msec')) SEC[d.dataset.sec] = d.open; }, true);
+  $('mods').onclick = e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    if (listClick(b, (app.S && app.S.modules) || [])) return;
+    const id = b.closest('[data-mod]').dataset.mod, m = ((app.S && app.S.modules) || []).find(x => x.id === id), act = b.dataset.act;
+    if (!m) return;
+    if (act === 'settings') { MODS.open[id] = !MODS.open[id]; renderModules(true); return; }
+    if (act === 'toggle') {
+      if (!m.enabled && (m.permissions || []).includes('inverter') && !confirm(`${m.name} asks to control your battery.
+
+Your manual modes and the safety rules still win. Switch it on?`)) return;
+      app.send('module', {id, enabled: !m.enabled}, app.mine);
+    } else if (act === 'save') {
+      const cfg = {};
+      for (const f of m.settings || []) { if (!f.key) continue; const el = $(`pm-${id}-${f.key}`); if (el) cfg[f.key] = f.type === 'bool' ? el.checked : f.type === 'number' ? +el.value : f.type === 'list' ? listValue(f, el) : el.value; }
+      app.send('module', {id, config: cfg}, app.mine); MODS.open[id] = false; renderModules(true);
+    } else if (act.startsWith('a:')) app.send('module', {id, action: act.slice(2)}, app.mine);
+  };
   $('sw-check').onclick = () => app.send('update', {action: 'check'}, app.mine);
-  $('sw-now').onclick = () => { if (confirm('Update the hub now?\n\nIt restarts (about a minute) and the battery goes to self-use meanwhile.')) app.send('update', {action: 'now'}, app.mine); };
+  $('sw-now').onclick = () => { if (confirm('Install the hub update now?\n\nThe hub restarts, which takes about a minute. The inverter is set to self-consumption first.')) app.send('update', {action: 'now'}, app.mine); };
   $('sw-auto').onchange = e => app.send('update', {action: 'auto', on: e.target.checked}, app.mine);
   $('upd-note').onclick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -57,12 +75,113 @@ export function renderSettings() {
   $('set-export').hidden = !ctl || !S;
   if (ctl && S) renderExport();
   pills($('set-avg'), [[7, '7 d'], [30, '30 d'], [90, '90 d'], [180, '180 d'], [365, '1 y']], pref('avgDays', '30'), v => { localStorage.setItem('avgDays', v); renderSettings(); });
-  set('set-night', S ? `Overnight runs ${hhmm12((app.LOG && app.LOG.summary && app.LOG.summary.from) || (S.settings.window_end >= '12:00' ? S.settings.window_end : '21:00'))}–${hhmm12(S.settings.reserve_until || '07:00')} (set on the hub).` : '');
+  set('set-night', S ? `Overnight period ${hhmm12((app.LOG && app.LOG.summary && app.LOG.summary.from) || (S.settings.window_end >= '12:00' ? S.settings.window_end : '21:00'))}–${hhmm12(S.settings.reserve_until || '07:00')} (set on the hub).` : '');
   $('set-countall').checked = pref('countAll', '0') === '1';
   pills($('set-theme'), [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], pref('theme', 'auto'), v => { localStorage.setItem('theme', v); applyTheme(); renderSettings(); app.render(); });
   set('set-who', esc(app.user ? app.user.email : ''));
   renderMates();
   renderSoftware();
+  renderModules();
+}
+
+/* ---------- add-on modules (on/off, buttons, settings form), sent to the hub as `module` commands ---------- */
+const MODS = {open: {}};
+/* list fields (e.g. solar arrays): one block per row, the text field as its title, the rest in aligned columns */
+const capWord = o => String(o).charAt(0).toUpperCase() + String(o).slice(1);
+function listInput(x, val) {
+  if (x.type === 'select') return `<select data-k="${esc(x.key)}">${x.options.map(o => `<option value="${esc(o)}" ${o === val ? 'selected' : ''}>${esc(capWord(o))}</option>`).join('')}</select>`;
+  const t = x.type === 'number' ? 'number' : 'text';
+  return `<input type="${t}" data-k="${esc(x.key)}" value="${esc(val ?? '')}"${x.min != null ? ` min="${x.min}"` : ''}${x.max != null ? ` max="${x.max}"` : ''}${t === 'number' ? ' step="any" inputmode="decimal"' : ''}>`;
+}
+function listRow(f, r, n) {
+  const title = f.item.find(x => x.type === 'text'), cols = f.item.filter(x => x !== title);
+  return `<div class="fl-row">
+    ${title ? `<div class="fl-top"><span class="fl-n">${n}</span><input type="text" data-k="${esc(title.key)}" value="${esc(r[title.key] ?? '')}" placeholder="${esc(title.label)}" aria-label="${esc(title.label)}"><button type="button" class="fl-del" data-act="ldel" aria-label="Remove">Remove</button></div>` : ''}
+    <div class="fl-cols" style="grid-template-columns:repeat(${cols.length},minmax(0,1fr))">${cols.map(x => `<label><span>${esc(x.label)}${x.unit ? ` <span class="fu">(${esc(x.unit)})</span>` : ''}</span>${listInput(x, r[x.key] ?? x.default)}</label>`).join('')}</div>
+  </div>`;
+}
+function listField(f, v, id) {
+  const rows = Array.isArray(v) && v.length ? v : f.default || [];
+  return `<div class="flist" id="${id}" data-min="${f.min || 0}" data-max="${f.max || 20}">
+    <div class="fl-head">${esc(f.label)}</div>${f.hint ? `<span class="fh">${esc(f.hint)}</span>` : ''}
+    <div class="fl-rows">${rows.map((r, i) => listRow(f, r, i + 1)).join('').replaceAll('class="fl-del"', rows.length <= (f.min || 0) ? 'class="fl-del" hidden' : 'class="fl-del"')}</div>
+    <button type="button" class="btn sm fl-add" data-act="ladd"${rows.length >= (f.max || 20) ? ' hidden' : ''}>+ ${esc(f.add || 'Add')}</button>
+  </div>`;
+}
+function listRenumber(box) {
+  box.querySelectorAll('.fl-row').forEach((r, i) => { const n = r.querySelector('.fl-n'); if (n) n.textContent = i + 1; });
+  const k = box.querySelectorAll('.fl-row').length;
+  box.querySelector('.fl-add').hidden = k >= +box.dataset.max;
+  box.querySelectorAll('.fl-del').forEach(b => { b.hidden = k <= +box.dataset.min; });
+}
+/* add / remove a row in place (no re-render, so other edits stay); returns true if it handled the click */
+function listClick(b, mods) {
+  const act = b.dataset.act; if (act !== 'ladd' && act !== 'ldel') return false;
+  const box = b.closest('.flist');
+  if (act === 'ldel') b.closest('.fl-row').remove();
+  else {
+    const mid = b.closest('[data-mod]').dataset.mod, key = box.id.split('-').slice(2).join('-');
+    const f = mods.find(m => m.id === mid).settings.find(x => x.key === key);
+    const row = Object.fromEntries(f.item.map(x => [x.key, x.type === 'text' ? '' : x.default]));
+    box.querySelector('.fl-rows').insertAdjacentHTML('beforeend', listRow(f, row, 0));
+    const inp = box.querySelector('.fl-row:last-child input'); if (inp) inp.focus();
+  }
+  listRenumber(box);
+  return true;
+}
+function listValue(f, box) {
+  return [...box.querySelectorAll('.fl-row')].map(r => Object.fromEntries(f.item.map(x => {
+    const el = r.querySelector(`[data-k="${x.key}"]`); return [x.key, x.type === 'number' ? +el.value : el.value];
+  })));
+}
+function modField(m, f) {
+  const v = m.config[f.key], id = `pm-${m.id}-${f.key}`, unit = f.unit ? ` <span class="fu">${esc(f.unit)}</span>` : '';
+  const hint = f.hint ? `<span class="fh">${esc(f.hint)}</span>` : '';
+  if (f.type === 'bool') return `<label class="check"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}><span>${esc(f.label)}${hint}</span></label>`;
+  if (f.type === 'list') return listField(f, v, id);
+  if (f.type === 'select') return `<label><span>${esc(f.label)}</span><select id="${id}">${f.options.map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(capWord(o))}</option>`).join('')}</select>${hint}</label>`;
+  const t = f.type === 'number' ? 'number' : f.type === 'time' ? 'time' : 'text';
+  return `<label${t === 'text' && f.hint && f.hint.length > 40 ? ' class="wide"' : ''}><span>${esc(f.label)}${unit}</span><input type="${t}" id="${id}" value="${esc(v ?? '')}"${f.min != null ? ` min="${f.min}"` : ''}${f.max != null ? ` max="${f.max}"` : ''}${t === 'number' ? ' step="any" inputmode="decimal"' : ''}>${hint}</label>`;
+}
+/* settings -> sections at each heading; the first tick box of a section is its on/off; "advanced" fields fold away */
+const SEC = {};
+function modForm(m) {
+  const secs = [];
+  for (const f of m.settings || []) {
+    if (!f.key) { secs.push({label: f.label, fields: [], adv: []}); continue; }
+    if (!secs.length) secs.push({label: 'Settings', fields: [], adv: []});
+    secs[secs.length - 1][f.advanced ? 'adv' : 'fields'].push(f);
+  }
+  return secs.map((s, i) => {
+    const sw = s.fields[0] && s.fields[0].type === 'bool' && i > 0 ? s.fields[0] : null;
+    const tag = sw ? (m.config[sw.key] ? '<span class="mon">On</span>' : '<span class="moff">Off</span>') : '';
+    const key = m.id + ':' + i;
+    return `<details class="msec" data-sec="${esc(key)}"${SEC[key] ? ' open' : ''}><summary><span>${esc(s.label)}</span>${tag}</summary>
+      <div class="form pm-form">${s.fields.map(f => modField(m, f)).join('')}</div>
+      ${s.adv.length ? `<details class="madv"><summary>More options</summary><div class="form pm-form">${s.adv.map(f => modField(m, f)).join('')}</div></details>` : ''}
+    </details>`;
+  }).join('');
+}
+function renderModules(force) {
+  const S = app.S, ms = (S && S.modules) || [], mine = app.SITE === app.mine && canControl();
+  $('set-mods').hidden = !mine || !S; if ($('set-mods').hidden) return;
+  if (!force && Object.values(MODS.open).some(Boolean)) return;   // don't wipe a form being edited on a live update
+  if (!S.modules) { set('mods', '<div class="empty">The hub runs an older Sundown without modules. Update it first.</div>'); return; }
+  if (!ms.length) { set('mods', '<div class="empty">No modules installed on the hub.</div>'); return; }
+  set('mods', ms.map(m => {
+    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.enabled ? esc((m.status && m.status.text) || 'Starting') : 'Off';
+    const open = MODS.open[m.id];
+    return `<div class="pmod" data-mod="${esc(m.id)}">
+      <div class="pm-head"><div class="mt"><b>${esc(m.name)}</b><span class="pm-desc">${esc(m.description || '')}</span>
+        ${(m.permissions || []).includes('inverter') ? '<span class="perm">Can control your battery</span>' : ''}
+        <span class="pm-st">${st}</span></div>
+        <button class="switch ${m.enabled ? 'on' : ''}" data-act="toggle" aria-label="${esc(m.name)} on/off"><span></span></button></div>
+      <div class="pm-btns">${Object.entries(m.actions || {}).map(([k, l]) => `<button class="btn sm" data-act="a:${esc(k)}"${m.enabled ? '' : ' disabled'}>${esc(l)}</button>`).join('')}
+        <button class="btn sm" data-act="settings">${open ? 'Close settings' : 'Settings'}</button></div>
+      ${open ? `<div class="mform">${modForm(m)}</div>
+        <button class="btn ink" style="width:100%;margin-top:12px" data-act="save">Save settings</button>` : ''}
+    </div>`;
+  }).join(''));
 }
 
 /* ---------- software versions: hub (from its status) vs GitHub vs this page (version.json) ---------- */
@@ -72,8 +191,8 @@ export function swState(S = app.S) {
   const a = S.app, W = app.WEB;
   if (!a) return {who: 'hub', msg: "The hub runs an older Sundown that can't check for updates. Update it by hand."};
   if (a.behind > 0) return {who: 'hub', msg: `Update available for the hub (${a.behind} change${a.behind > 1 ? 's' : ''}).`, can: a.git};
-  if (W && W.time && a.time && a.time < W.time - 60) return {who: 'hub', msg: 'The hub runs older software than this page.', can: a.git};
-  if (W && W.time && a.time && a.time > W.time + 60) return {who: 'page', msg: 'This page is older than the hub software. Reload it; if that does not help, the page needs redeploying.'};
+  if (W && W.time && a.time && a.time < W.time - 60) return {who: 'hub', msg: 'The hub is running older software than this page.', can: a.git};
+  if (W && W.time && a.time && a.time > W.time + 60) return {who: 'page', msg: 'This page is older than the hub software. Reload the page. If that does not fix it, the page needs to be redeployed.'};
   return null;
 }
 export function renderUpdateNote() {
@@ -133,14 +252,14 @@ export function renderMates() {
   const avatar = (n, cls) => `<span class="av ${cls}">${esc((n || '?').charAt(0).toUpperCase())}</span>`;
   const rows = mates.map(x => {
     const r = x.data.reading || {}, t = x.data.target || '';
-    const st = t.startsWith('force discharge') ? 'selling' : r.soc != null ? 'view only' : '';
+    const st = t.startsWith('force discharge') ? 'exporting' : r.soc != null ? 'view only' : '';
     return `<div class="mrow"><button class="mopen" data-site="${esc(x.id)}">${avatar(siteName(x), 'blue')}<span class="mt"><b>${esc(siteName(x))}</b>
       <span>${esc(x.data.owner_email || '')}${r.soc != null ? ` · ${Math.round(r.soc)}%` : ''}${st ? ' · ' + st : ''}</span></span>
       ${needsBack(x) ? '' : '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"></path></svg>'}</button>
       ${needsBack(x) ? `<button class="sback" data-back="${esc(x.data.owner_email)}">Share back</button>` : ''}</div>`;
   });
   for (const v of viewers) if (!owners.includes(v) && v !== me)
-    rows.push(`<div class="mrow off">${avatar(v, '')}<span class="mt"><b>${esc(v)}</b><span>Hasn't shared with you yet</span></span></div>`);
+    rows.push(`<div class="mrow off">${avatar(v, '')}<span class="mt"><b>${esc(v)}</b><span>Not shared with you yet</span></span></div>`);
   set('mates', rows.join('') || '<div class="empty">No mates yet. Share yours below, and ask them to add your email to theirs.</div>');
   // share list (your own battery only)
   $('set-share').hidden = !mine;
@@ -159,12 +278,12 @@ async function invite(email) {
   location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent('Sundown battery invite')}&body=${encodeURIComponent(text)}`;
 }
 
-/* ---------- export settings (window, sell down to, power). Tariffs are not touched. ---------- */
+/* ---------- export settings (window, stop SoC, power). Tariffs are not touched. ---------- */
 function renderExport() {
   const S = app.S; if (!S || !S.reserve) return;
   const s = S.settings, rv = S.reserve;
   const src = {smart: 'smart', learning: 'fixed while learning', fixed: 'fixed'}[rv.source] || rv.source;
-  set('e-now', `Now: ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} · down to ${socTxt(rv.stop)} (${src}) · ${(s.max_power / 1000).toFixed(1)} kW`);
+  set('e-now', `Current: ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} · stop SoC ${socTxt(rv.stop)} (${src}) · ${(s.max_power / 1000).toFixed(1)} kW`);
   if (!E.dirty) {
     $('e-ws').value = s.window_start; $('e-we').value = s.window_end;
     $('e-mode').value = s.reserve_mode === 'smart' ? 'smart' : 'fixed';
@@ -174,16 +293,16 @@ function renderExport() {
   $('e-stopwrap').hidden = smart;
   const ws = $('e-ws').value, we = $('e-we').value, stop = +$('e-stop').value, pw = +$('e-pw').value;
   let err = '';
-  if (!ws || !we || ws >= we) err = 'Start must be before end (same day).';
-  else if (!smart && !(stop >= 5 && stop <= 100)) err = 'Stop must be 5–100%.';
-  else if (!(pw >= 0.1 && pw <= 10)) err = 'Power 0.1–10 kW.';
+  if (!ws || !we || ws >= we) err = 'The start time must be before the end time (same day).';
+  else if (!smart && !(stop >= 5 && stop <= 100)) err = 'Stop SoC must be 5–100%.';
+  else if (!(pw >= 0.1 && pw <= 10)) err = 'Discharge power must be 0.1–10 kW.';
   let note = err ? `<span class="orange">${err}</span>` : '';
   if (!err) {
     const kw = smart ? null : Math.max(0, (S.reading.soc - stop) / 100 * cap());
-    note = `Sell price at ${hhmm12(ws)}: <b>${cents(sellRate(s, at(new Date(), ws)))}</b>` +
+    note = `Feed-in rate at ${hhmm12(ws)}: <b>${cents(sellRate(s, at(new Date(), ws)))}</b>` +
       (smart && rv.smart_stop != null ? ` · smart tonight: <b>${rv.smart_stop}%</b>` : '') +
-      (kw != null ? ` · about <b>${kw.toFixed(1)} kWh</b> to sell from ${Math.round(S.reading.soc)}% now` : '');
-    if (!smart && stop < s.floor_soc) note = `<span class="orange">Below the ${s.floor_soc}% floor: saving will ask to lower the floor.</span> ` + note;
+      (kw != null ? ` · about <b>${kw.toFixed(1)} kWh</b> available to export from ${Math.round(S.reading.soc)}% now` : '');
+    if (!smart && stop < s.floor_soc) note = `<span class="orange">Below the ${s.floor_soc}% min SoC. Saving will ask to lower the min SoC.</span> ` + note;
   }
   set('e-note', note);
   $('e-save').disabled = !E.dirty || !!err;
@@ -191,7 +310,7 @@ function renderExport() {
 function saveExport() {
   const S = app.S, smart = $('e-mode').value === 'smart', fl = S.settings.floor_soc, st = +$('e-stop').value;
   const lower = !smart && st < fl;
-  if (lower && !confirm(`Sell down to ${st}%? That's below the ${fl}% floor.\n\nThis lowers the app's floor to ${st}%. The minimum set in the inverter (iSolarCloud) still applies.`)) return;
+  if (lower && !confirm(`Set stop SoC to ${st}%? That is below the ${fl}% min SoC.\n\nThis lowers the app's min SoC to ${st}%. The min SoC set in the inverter (iSolarCloud) still applies.`)) return;
   app.send('export', {lower_floor: lower, window_start: $('e-ws').value, window_end: $('e-we').value,
     max_power: Math.round(+$('e-pw').value * 1000), stop: smart ? 'smart' : st});
   setTimeout(() => { E.dirty = false; renderExport(); }, 4000);

@@ -1,7 +1,7 @@
-/* Control tab: auto switch, manual modes with a timer, keep-extra-tonight, tonight's plan, kill switch. */
+/* Control tab: auto switch, manual modes with a timer, extra reserve tonight, tonight's plan, stop button. */
 import {$, app, set, esc, money, tm, hhmm12, at, iso, addDays, socTxt, cap, sellRate, kwh} from './util.js';
 
-const MODES = [['auto', 'Auto'], ['self', 'Self-use'], ['sell', 'Sell'], ['charge', 'Charge'], ['hold', 'Hold']];
+const MODES = [['auto', 'Auto'], ['self', 'Self-use'], ['sell', 'Discharge'], ['charge', 'Charge'], ['hold', 'Hold']];
 const DURS = [['15m', 15], ['30m', 30], ['1h', 60], ['2h', 120], ['4h', 240], ['No limit', 0]];
 const K = {mode: null, dur: 60}, X = {dirty: false};
 
@@ -12,7 +12,7 @@ export function initControl() {
   $('k-dur').onclick = e => { const d = e.target.closest('button')?.dataset.d; if (d != null) { K.dur = +d; renderControl(); } };
   $('k-switch').onclick = () => {
     const on = app.S && app.S.control_enabled;
-    if (!on && !confirm('Turn on automatic control?\n\nThe hub will sell from the battery in the export window.')) return;
+    if (!on && !confirm('Turn on automatic control?\n\nThe hub will force-discharge the battery during the export window.')) return;
     app.send('control', {enabled: !on});
   };
   $('k-kill').onclick = () => app.send('control', {enabled: false});
@@ -22,11 +22,11 @@ export function initControl() {
 }
 
 const DESC = {
-  auto: s => `Sells ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} down to the stop level, self-use the rest of the time.`,
-  self: () => 'Solar and battery run the house; spare solar charges the battery, then goes to the grid.',
-  sell: s => `Sells from the battery at ${(s.max_power / 1000).toFixed(1)} kW down to the stop level.`,
-  charge: s => `Charges the battery from the grid at ${(s.max_power / 1000).toFixed(1)} kW.`,
-  hold: () => 'Battery neither charges nor discharges. The house runs on solar and grid.',
+  auto: s => `Forced discharge ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} down to the stop SoC. Self-consumption at all other times.`,
+  self: () => 'Self-consumption only. Surplus solar charges the battery, then exports. No forced export.',
+  sell: s => `Forced discharge at ${(s.max_power / 1000).toFixed(1)} kW now, down to the stop SoC.`,
+  charge: s => `Forced charge at ${(s.max_power / 1000).toFixed(1)} kW from solar and grid.`,
+  hold: () => 'Battery held idle. Load supplied by solar and grid.',
 };
 
 export function renderControl() {
@@ -34,13 +34,13 @@ export function renderControl() {
   const s = S.settings, rv = S.reserve || {}, on = S.control_enabled, ov = S.override, now = new Date();
   $('k-switch').classList.toggle('on', on); $('k-switch').setAttribute('aria-pressed', on);
   set('k-state', on ? 'On' : 'Off');
-  set('k-info', `${on ? `Sells ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}, self-use the rest of the time` : 'Logging only: the inverter runs on its own'}${S.confirmed === false ? ' · sending…' : ''}`);
+  set('k-info', `${on ? `Export window ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}, self-consumption at other times` : 'Logging only. The inverter runs on its own settings.'}${S.confirmed === false ? ' · sending' : ''}`);
   if (!K.mode) K.mode = ov ? ov.mode : 'auto';
   $('k-seg').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.m === K.mode); b.disabled = !on; });
   $('k-dur').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.d === K.dur));
-  set('k-desc', on ? DESC[K.mode](s) : 'Turn automatic control on to choose a mode.');
+  set('k-desc', on ? DESC[K.mode](s) : 'Turn on automatic control to use the modes.');
   $('k-durwrap').hidden = !on || K.mode === 'auto';
-  set('k-start', `Start ${MODES.find(m => m[0] === K.mode)[1]} · ${K.dur ? DURS.find(d => d[1] === K.dur)[0].replace('m', ' min').replace('h', ' hour' + (K.dur > 60 ? 's' : '')) : 'until I change it'}`);
+  set('k-start', `Start ${MODES.find(m => m[0] === K.mode)[1]} · ${K.dur ? DURS.find(d => d[1] === K.dur)[0].replace('m', ' min').replace('h', ' hour' + (K.dur > 60 ? 's' : '')) : 'no time limit'}`);
   $('k-ovr').hidden = !ov;
   if (ov) {
     set('k-ovr', `<span>${MODES.find(m => m[0] === ov.mode)[1]} ${ov.until ? 'until ' + tm(ov.until) : '· no time limit'}</span><button id="k-auto">Back to Auto</button>`);
@@ -51,12 +51,12 @@ export function renderControl() {
   const saved = te && te.date === iso(afterWin ? addDays(now, 1) : now) ? te.pct : 0;
   if (!X.dirty) $('x-range').value = saved;
   const v = +$('x-range').value, base = rv.base ?? rv.stop ?? s.stop_soc, stop = Math.min(100, base + v), kept = (stop - base) / 100 * cap();
-  set('x-title', afterWin ? 'Keep extra tomorrow night' : 'Keep extra tonight');
-  set('x-val', v ? `+${v}% · ${kept.toFixed(1)} kWh` : 'Off');
-  set('x-note', `Left in the battery after selling: <b>${socTxt(stop)}</b>` + (v ? ` · <span class="orange">−${money(kept * sellRate(s, at(now, s.window_start)), false)}</span>` : '') + (v && v === saved ? ' · <span class="xset">✓ saved</span>' : ''));
+  set('x-title', afterWin ? 'Extra reserve tomorrow night' : 'Extra reserve tonight');
+  set('x-val', v ? `+${v}% · ${kept.toFixed(1)} kWh` : 'None');
+  set('x-note', `Stop SoC: <b>${socTxt(stop)}</b>` + (v ? ` · <span class="orange">−${money(kept * sellRate(s, at(now, s.window_start)), false)}</span>` : '') + (v && v === saved ? ' · <span class="xset">✓ saved</span>' : ''));
   // tonight's plan
-  const src = rv.source === 'smart' ? `smart: ${kwh(rv.avg)} avg + ${kwh(s.reserve_buffer_kwh || 1)} buffer above the ${s.floor_soc}% floor`
+  const src = rv.source === 'smart' ? `smart: ${kwh(rv.avg)} average + ${kwh(s.reserve_buffer_kwh || 1)} buffer above ${s.floor_soc}% min SoC`
     : rv.source === 'learning' ? `fixed while learning, ${rv.count || 0} of ${s.learn_nights} nights logged` : 'fixed';
-  set('k-plan', on ? `Sell ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} at ${(s.max_power / 1000).toFixed(1)} kW, down to <b>${Math.round(rv.stop ?? s.stop_soc)}%</b> (${esc(src)})`
-    : 'Nothing planned: automatic control is off.');
+  set('k-plan', on ? `Forced discharge ${hhmm12(s.window_start)}–${hhmm12(s.window_end)} at ${(s.max_power / 1000).toFixed(1)} kW, stop SoC <b>${Math.round(rv.stop ?? s.stop_soc)}%</b> (${esc(src)})`
+    : 'Nothing scheduled. Automatic control is off.');
 }

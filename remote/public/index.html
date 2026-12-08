@@ -19,7 +19,7 @@
     <div class="card">
       <img src="/static/icon.svg" alt="">
       <h1>Sundown</h1>
-      <div class="sub">Remote. Sign in with the Google account that was added to the battery.</div>
+      <div class="sub">Remote access. Sign in with the Google account that was added on the hub.</div>
       <button class="btn blue wide" id="go">Sign in with Google</button>
       <div class="sub" id="sierr"></div>
     </div>
@@ -64,9 +64,10 @@
         <div class="scene" id="sc"></div>
         <div class="say" id="n-say">&nbsp;</div>
       </div>
+      <div class="card" id="n-mods" hidden></div>
 
       <div class="card">
-        <div class="row"><span class="h2">Tonight</span><span class="sub">projected from your average use</span></div>
+        <div class="row"><span class="h2">Tonight</span><span class="sub">projected from average load</span></div>
         <div class="pills sm" id="p-avg" role="group" aria-label="Average over"></div>
         <div class="sub" id="tn-note"></div>
         <div id="tn-body">
@@ -80,7 +81,7 @@
       </div>
 
       <a class="card strip" href="#money" data-go="money">
-        <div><div class="lbl">Net today <span class="hint">(export − import − supply)</span></div><div class="hero sm" id="n-net">–</div></div>
+        <div><div class="lbl">Net today <span class="hint">(export − import − supply charge)</span></div><div class="hero sm" id="n-net">–</div></div>
         <div class="stripr" id="n-netsub"></div>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"></path></svg>
       </a>
@@ -98,14 +99,14 @@
           <div class="chart"><canvas id="c-uday" data-with="c-usoc"></canvas></div>
         </div>
         <div class="card" style="margin-top:12px">
-          <div class="row"><span class="h2">Battery</span><span class="sub">%</span></div>
+          <div class="row"><span class="h2">State of charge</span><span class="sub">%</span></div>
           <div class="chart short"><canvas id="c-usoc"></canvas></div>
         </div>
       </div>
       <div id="u-barcards" hidden>
         <div class="sub" id="u-barnote"></div>
         <div class="card">
-          <div class="row"><span class="h2">Solar &amp; house</span><span class="sub" id="u-span">kWh a day</span></div>
+          <div class="row"><span class="h2">Solar and load</span><span class="sub" id="u-span">kWh a day</span></div>
           <div class="chart"><canvas id="c-ush"></canvas></div>
         </div>
         <div class="card" style="margin-top:12px">
@@ -114,11 +115,11 @@
         </div>
       </div>
       <div class="card" id="nightlog">
-        <div class="row"><span class="h2">Overnight draw</span><span class="sub" id="ol-hours"></span></div>
+        <div class="row"><span class="h2">Overnight load</span><span class="sub" id="ol-hours"></span></div>
         <div class="trio">
           <div class="tile"><div class="tl">Last night</div><div class="tv" id="ol-last">–</div></div>
-          <div class="tile"><div class="tl" id="ol-runl">Running avg</div><div class="tv" id="ol-run">–</div></div>
-          <div class="tile"><div class="tl" id="ol-avgl">30-night avg</div><div class="tv" id="ol-avg">–</div></div>
+          <div class="tile"><div class="tl" id="ol-runl">Running average</div><div class="tv" id="ol-run">–</div></div>
+          <div class="tile"><div class="tl" id="ol-avgl">30-night average</div><div class="tv" id="ol-avg">–</div></div>
         </div>
         <div class="chart short"><canvas id="c-overnight"></canvas></div>
         <div class="sub" id="ol-range">&nbsp;</div>
@@ -148,7 +149,7 @@
         <div class="track" id="m-track" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"></path><path d="M14 7h7v7"></path></svg><div id="m-tracktxt"></div></div>
       </div>
       <div class="card">
-        <div class="row"><span class="h2">Earned each night</span><span class="sub" id="m-cwin"></span></div>
+        <div class="row"><span class="h2">Export window earnings per night</span><span class="sub" id="m-cwin"></span></div>
         <div class="chart"><canvas id="c-money"></canvas></div>
       </div>
       <div class="card">
@@ -172,13 +173,13 @@
         <div id="k-durwrap">
           <div class="pills sm" id="k-dur" style="margin-top:12px"></div>
           <button class="btn wide blue" id="k-start" style="margin-top:12px">–</button>
-          <div class="sub center" style="margin-top:6px">Goes back to Auto by itself when the time's up.</div>
+          <div class="sub center" style="margin-top:6px">Returns to Auto when the time ends.</div>
         </div>
         <div class="ovr" id="k-ovr" hidden></div>
       </div>
       <div class="card xtra">
-        <div class="row"><span class="h2" id="x-title">Keep extra tonight</span><span class="xval" id="x-val">–</span></div>
-        <input type="range" id="x-range" min="0" max="80" step="1" value="0" aria-label="Keep extra in the battery tonight">
+        <div class="row"><span class="h2" id="x-title">Extra reserve tonight</span><span class="xval" id="x-val">–</span></div>
+        <input type="range" id="x-range" min="0" max="80" step="1" value="0" aria-label="Extra reserve tonight">
         <div class="sub" id="x-note">&nbsp;</div>
       </div>
       <div class="card">
@@ -186,14 +187,14 @@
         <div class="sub" id="k-plan" style="margin-top:6px;line-height:1.45">&nbsp;</div>
         <a class="link" href="#settings" data-go="settings" style="display:inline-block;margin-top:8px">Change in Settings</a>
       </div>
-      <button class="btn wide kill" id="k-kill">Stop · back to self-use</button>
+      <button class="btn wide kill" id="k-kill">Stop: control off, return to self-consumption</button>
     </section>
 
     <!-- ================= MESSAGES ================= -->
     <section class="tab" id="v-messages" hidden>
       <div class="pills sm" id="l-filter"><button data-f="All">All</button><button data-f="Alerts">Alerts</button><button data-f="Changes">Changes</button><button data-f="Sessions">Sessions</button></div>
       <div class="alertcard" id="l-alert" hidden>
-        <div class="ah"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path></svg>Needs a look<button id="l-ack">Got it</button></div>
+        <div class="ah"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path></svg>Attention<button id="l-ack">Dismiss</button></div>
         <div id="l-alerttxt"></div>
       </div>
       <div class="row"><span></span><button class="linkbtn" id="l-read">Mark all read</button></div>
@@ -203,22 +204,22 @@
     <!-- ================= SETTINGS ================= -->
     <section class="tab" id="v-settings" hidden>
       <div class="card" id="set-export">
-        <span class="h2">Export</span>
+        <span class="h2">Export and reserve</span>
         <div class="sub" id="e-now" style="margin-top:4px">&nbsp;</div>
         <div class="form">
-          <label>Sell from<input type="time" id="e-ws"></label>
-          <label>Until<input type="time" id="e-we"></label>
-          <label>Sell down to<select id="e-mode"><option value="smart">Smart (learned)</option><option value="fixed">Fixed %</option></select></label>
-          <label id="e-stopwrap">Stop at %<input type="number" id="e-stop" min="5" max="100" step="1" inputmode="numeric"></label>
-          <label>Power kW<input type="number" id="e-pw" min="0.1" max="10" step="0.1" inputmode="decimal"></label>
+          <label>Export from<input type="time" id="e-ws"></label>
+          <label>To<input type="time" id="e-we"></label>
+          <label>Stop SoC<select id="e-mode"><option value="smart">Smart (learned)</option><option value="fixed">Fixed</option></select></label>
+          <label id="e-stopwrap">Stop SoC (%)<input type="number" id="e-stop" min="5" max="100" step="1" inputmode="numeric"></label>
+          <label>Discharge power (kW)<input type="number" id="e-pw" min="0.1" max="10" step="0.1" inputmode="decimal"></label>
         </div>
         <div class="sub" id="e-note" style="margin-top:10px">&nbsp;</div>
-        <button class="btn wide blue" id="e-save" style="margin-top:12px" disabled>Save export settings</button>
-        <div class="sub" style="margin-top:8px">Tariffs are only changed on the hub.</div>
+        <button class="btn wide blue" id="e-save" style="margin-top:12px" disabled>Save</button>
+        <div class="sub" style="margin-top:8px">Tariffs are set on the hub, under Settings → Tariffs.</div>
       </div>
       <div class="card">
         <span class="h2">Tonight chart</span>
-        <div class="sub" style="margin:8px 0">Average house use over</div>
+        <div class="sub" style="margin:8px 0">Average load over</div>
         <div class="pills sm" id="set-avg"></div>
         <div class="sub" id="set-night" style="margin-top:8px"></div>
       </div>
@@ -227,13 +228,18 @@
         <div class="sub" style="margin-top:4px">The bell counts alerts and manual changes.</div>
         <label class="check" style="margin-top:10px"><input type="checkbox" id="set-countall"><span>Also count every automatic action</span></label>
       </div>
+      <div class="card" id="set-mods">
+        <span class="h2">Add-ons</span>
+        <div class="sub">Optional automations for other loads, such as air conditioning. Each one stays off until it is switched on.</div>
+        <div id="mods"></div>
+      </div>
       <div class="card" id="set-sw">
         <span class="h2">Software</span>
         <div class="kv" id="sw-kv" style="margin-top:10px"></div>
         <div class="sub" id="sw-msg"></div>
         <div class="xbtns" id="sw-btns" style="margin-top:10px"><button class="btn sm" id="sw-check">Check for updates</button><button class="btn sm ink" id="sw-now" hidden>Update now</button></div>
-        <label class="check" style="margin-top:10px"><input type="checkbox" id="sw-auto"><span>Update the hub by itself</span></label>
-        <div class="sub">At a safe moment: never while selling, in a manual mode, or within an hour of the export window. The battery goes to self-use while the hub restarts.</div>
+        <label class="check" style="margin-top:10px"><input type="checkbox" id="sw-auto"><span>Install hub updates automatically</span></label>
+        <div class="sub">Not during a forced discharge, a manual mode, or within 1 hour of the export window. The inverter is set to self-consumption while the hub restarts.</div>
       </div>
       <div class="card" id="set-mates">
         <span class="h2">Mates</span>
@@ -242,8 +248,8 @@
         <div id="set-share">
           <div class="lbl" style="margin-top:14px">Share my battery with <span class="hint">(view only)</span></div>
           <div id="sh-list"></div>
-          <form class="padd" id="sh-add"><input type="email" id="sh-email" placeholder="Mate's Google email" autocomplete="off" aria-label="Mate's Google email"><button class="btn sm ink">Share &amp; invite</button></form>
-          <div class="sub" style="margin-top:8px">Add their Google email: it shares your battery and opens your phone's share sheet so you can send them the link. They see your battery, usage and money, and can't change anything. When they add your email to theirs, it shows up above and in the battery menu.</div>
+          <form class="padd" id="sh-add"><input type="email" id="sh-email" placeholder="Mate's Google email" autocomplete="off" aria-label="Mate's Google email"><button class="btn sm ink">Share and invite</button></form>
+          <div class="sub" style="margin-top:8px">Adding a Google email shares this battery (view only) and opens the share sheet to send the link. They can see live data, usage and earnings, but cannot change anything. If they share theirs back, it appears above and in the battery menu.</div>
         </div>
       </div>
       <div class="card">

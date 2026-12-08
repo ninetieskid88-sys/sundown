@@ -56,18 +56,18 @@ export function updateScene() {
   $('sc-svg').classList.toggle('sun', r.pv >= MIN_W);
   $('sc-svg').classList.toggle('night', r.pv < MIN_W);
   const batState = r.bat > MIN_W ? 'charging' : r.bat < -MIN_W ? 'discharging' : 'idle';
-  const gridState = r.grid > MIN_W ? 'selling' : r.grid < -MIN_W ? 'buying' : 'idle';
-  $('sc-svg').setAttribute('aria-label', `Home ${pw(r.load).join(' ')}, solar ${pw(r.pv).join(' ')}, ` +
+  const gridState = r.grid > MIN_W ? 'exporting' : r.grid < -MIN_W ? 'importing' : 'idle';
+  $('sc-svg').setAttribute('aria-label', `Load ${pw(r.load).join(' ')}, solar ${pw(r.pv).join(' ')}, ` +
     `battery ${Math.round(r.soc)}% ${batState} ${pw(r.bat).join(' ')}, grid ${gridState} ${pw(r.grid).join(' ')}`);
   // figures
-  fig('home', num(r.load), 'Home');
+  fig('home', num(r.load), 'Load');
   fig('solar', num(r.pv), 'Solar');
   const kwhMode = localStorage.getItem('batUnit') === 'kwh';
   const lvl = kwhMode ? `${(r.soc / 100 * cap()).toFixed(1)}<small>kWh</small>` : `${Math.round(r.soc)}<small>%</small>`;
   fig('bat', Math.abs(r.bat) >= MIN_W ? `${num(r.bat)}<i></i>${lvl}` : lvl,
     'Battery' + (batState === 'idle' ? '' : ' · ' + batState) +
-    (kwhMode ? ` · ${Math.max(0, (r.soc - (rv.stop ?? s.floor_soc)) / 100 * cap()).toFixed(1)} above stop` : ''));
-  fig('grid', num(r.grid), gridState === 'selling' ? `Selling · ${Math.round(sellRate(s, now) * 100)}c`
-    : gridState === 'buying' ? `Buying · ${Math.round(buyRate(s, now) * 100)}c` : 'Grid',
-    gridState === 'selling' ? 'sell' : gridState === 'buying' ? 'buy' : '');
+    (kwhMode ? ` · ${Math.max(0, (r.soc - (rv.stop ?? s.floor_soc)) / 100 * cap()).toFixed(1)} above stop SoC` : ''));
+  fig('grid', num(r.grid), gridState === 'exporting' ? `Export · ${Math.round(sellRate(s, now) * 100)}c`
+    : gridState === 'importing' ? `Import · ${Math.round(buyRate(s, now) * 100)}c` : 'Grid',
+    gridState === 'exporting' ? 'sell' : gridState === 'importing' ? 'buy' : '');
 }

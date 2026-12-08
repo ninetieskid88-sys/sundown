@@ -167,3 +167,13 @@ body.fs-open{overflow:hidden}
 .updnote{display:flex;align-items:center;gap:10px;border:1.5px solid var(--orange,#f47230)}
 .updnote>svg{width:20px;height:20px;flex:none;fill:none;stroke:var(--orangefg);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .un-t{flex:1;font-size:13.5px;line-height:1.4}.un-b{display:flex;gap:6px;align-items:center}.un-b .ghost{background:none;color:var(--ink3)}
+.modrow{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13.5px}.modrow:last-child{border-bottom:0;padding-bottom:0}.modrow span{color:var(--ink2)}
+
+/* modules */
+.pmod{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+.pm-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.pm-head .mt span.pm-desc{white-space:normal;margin-top:2px}.pm-head .mt span.pm-st{white-space:normal;margin-top:6px;color:var(--ink);font-size:13px}
+.perm{display:inline-block;align-self:flex-start;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--orangebg);color:var(--orangefg);margin-top:6px}
+.pm-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pm-form{grid-template-columns:1fr 1fr}.pm-form .mh{grid-column:1/-1;font-weight:650;font-size:13.5px;margin-top:8px}
+.pm-form .check{grid-column:1/-1;margin-top:2px}

@@ -97,6 +97,25 @@ phone page) shows the version, and has **Check for updates**, **Update now** and
 updates, the battery goes to self-use, the new code is pulled and the app restarts. It never updates while
 selling, in a manual mode, or within an hour of the export window. By hand: `git pull`, then restart the app.
 
+## Modules (add-ons for other devices)
+
+Modules automate other things in the house around the battery, for example running the aircon on spare solar
+or easing it off during the export window. Switch them on and set them up in **Control → Modules**; each one
+starts off. Module activity goes in the log under the module's name, and the phone shows a status line for each.
+
+Included:
+- **MyPlace aircon** (`modules/myplace.py`): Advantage Air MyPlace / MyAir ducted aircon through the wall
+  tablet's local API (no cloud). **Find tablet** locates it on your network. Rules: spare solar (pre-cool /
+  pre-heat), export window (ease off or turn off, then put it back), night (turn off near the stop level).
+  It starts in test mode, which only logs what it would do. If you change the aircon by hand, it leaves it alone.
+
+**Writing your own:** drop a `.py` file in `modules_local/` (git-ignored) and restart. A module declares `MODULE`
+(name, settings form, permissions) and a `Module` class whose `tick(ctx)` runs your rules every few seconds,
+with the live readings, prices and export window in `ctx`. See the top of `modules.py` for the full shape and
+`modules/myplace.py` for a worked example. A module that declares the `inverter` permission can ask for a battery
+mode (`ctx.request_battery("sell", 3000, why="...")`). Your manual modes and Sundown's safety rules still win.
+Share a good one as a pull request into `modules/`.
+
 ## Remote access (optional)
 
 Each hub (the computer running Sundown) signs in to Firebase anonymously and only ever writes its own "site". It lists which Google accounts
@@ -143,6 +162,7 @@ They add their Google email under Full control, switch remote on, and use your r
 | `remote/` | Firebase remote page + Firestore rules |
 | `failsafe.py` | puts the inverter back in self-consumption (app exit, shutdown, crash) |
 | `updater.py` | update checks and self-update (git installs) |
+| `modules.py`, `modules/` | add-on modules (host + included modules) |
 | `run.pyw`, `install_autostart.ps1`, `install_failsafe.ps1` | supervisor, Windows autostart, shutdown fail-safe |
 | `install_linux.sh` | Linux / Raspberry Pi service |
 

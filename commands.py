@@ -22,7 +22,7 @@ class Commands:
         if on and not self.ctl.inv.host:
             return False, "Set the inverter IP first (Control → Inverter)"
         self.db.set_settings({"control_enabled": on, "override": None})
-        self.db.add_action(who, "control ON" if on else "control OFF (kill switch)",
+        self.db.add_action(who, "Automatic control on" if on else "Automatic control off",
                            "from remote" if "remote" in who else "from dashboard")
         if not on:
             self.ctl.request_self(who, "control switched off")
@@ -72,7 +72,7 @@ class Commands:
                 try:
                     stop = int(float(p["stop"]))
                 except (TypeError, ValueError):
-                    return False, "sell-down-to must be a number"
+                    return False, "stop SoC must be a number"
                 if p.get("lower_floor") and 5 <= stop < s["floor_soc"]:
                     ch["floor_soc"] = stop  # user confirmed lowering the app's floor
                 elif not s["floor_soc"] <= stop <= 100:

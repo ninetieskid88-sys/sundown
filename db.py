@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS readings(
 CREATE TABLE IF NOT EXISTS actions(
   id INTEGER PRIMARY KEY, ts REAL, who TEXT, action TEXT, why TEXT, ok INT, detail TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS inv_totals(
+  ts REAL PRIMARY KEY, d_pv REAL, d_chg REAL, d_dis REAL, pv REAL, chg REAL, dis REAL, imp REAL, exp REAL);
 CREATE INDEX IF NOT EXISTS actions_ts ON actions(ts);
 """
 
@@ -46,7 +48,8 @@ DEFAULTS = {
     "remote_viewers": [],       # Google accounts that can only view
     "site_name": "Battery",
     "setup_done": False,        # first-run setup finished (or skipped)
-    "auto_update": False,       # git installs: pull updates by itself at a safe moment (see updater.py)
+    "auto_update": False,
+    "modules": {},              # add-on modules: {id: {"enabled": bool, "config": {...}}} (see modules.py)       # git installs: pull updates by itself at a safe moment (see updater.py)
 }
 PRIVATE = {"password_hash": None, "secret_key": None, "remote_config": None, "remote_auth": None}  # stored in settings table, never sent to the browser
 
@@ -75,6 +78,11 @@ class DB:
                 "INSERT OR REPLACE INTO readings VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r["ts"], r["pv"], r["load"], r["grid"], r["bat"], r["bat_raw"],
                  r["soc"], r["mode"], r["cmd"], r["fpow"], target, dt))
+
+    def add_totals(self, t):
+        with self.lock, self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO inv_totals VALUES(?,?,?,?,?,?,?,?,?)",
+                              tuple(t[k] for k in ("ts", "d_pv", "d_chg", "d_dis", "pv", "chg", "dis", "imp", "exp")))
 
     def add_action(self, who, action, why, ok=True, detail=""):
         with self.lock, self.conn:

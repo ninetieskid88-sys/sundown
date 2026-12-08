@@ -62,7 +62,7 @@ async function api(path, body) {
 let LIVE = null, SUM = null, TAB = 'home';
 
 /* ---------------- tabs ---------------- */
-const TITLES = {home: 'Home', energy: 'Energy', earnings: 'Earnings', control: 'Control', log: 'Log'};
+const TITLES = {home: 'Home', energy: 'Energy', earnings: 'Earnings', control: 'Control', settings: 'Settings', log: 'Log'};
 const LOADERS = {};
 function show(tab) {
   if (!TITLES[tab]) tab = 'home';
@@ -123,7 +123,7 @@ function powerChart(id, rows, longRange) {
   });
   draw(id, 'line', lab, [
     line('Solar', rows.map(r => r.pv / 1000), COL.pv, false),
-    line('House', rows.map(r => r.load / 1000), COL.load, false),
+    line('Load', rows.map(r => r.load / 1000), COL.load, false),
     line('Export', rows.map(r => Math.max(r.grid, 0) / 1000), COL.exp, true),
     line('Import', rows.map(r => -Math.max(-r.grid, 0) / 1000), COL.imp, true),
   ], chartOpts(kwFmt));
@@ -131,8 +131,8 @@ function powerChart(id, rows, longRange) {
 function socChart(id, rows, stop) {
   const fmt = (v, axis) => `${Math.round(v)}% · ${(v / 100 * capOf()).toFixed(axis ? 0 : 1)} kWh`;
   draw(id, 'line', rows.map(r => tm(r.t)), [
-    {...line('Battery', rows.map(r => r.soc), COL.ink, false)},
-    {...line(`Stop ${socTxt(stop)}`, rows.map(() => stop), COL.mute, false), borderWidth: 1.5, borderDash: [5, 4], pointHoverRadius: 0},
+    {...line('SoC', rows.map(r => r.soc), COL.ink, false)},
+    {...line(`Stop SoC ${socTxt(stop)}`, rows.map(() => stop), COL.mute, false), borderWidth: 1.5, borderDash: [5, 4], pointHoverRadius: 0},
   ], chartOpts(fmt, {ymin: 0, ymax: 100}));
 }
 
@@ -141,9 +141,9 @@ function statusOf(d) {
   const r = d.reading;
   if (!r || d.age > 30 || d.read_fails >= 3) return ['err', 'No inverter'];
   const t = d.target || '';
-  if (!d.control_enabled) return r.mode === 2 ? ['buy', 'Off · inverter forced'] : ['', 'Off · logging only'];
+  if (!d.control_enabled) return r.mode === 2 ? ['buy', 'Control off · inverter forced'] : ['', 'Control off · logging'];
   const who = d.override ? 'Manual' : 'Auto';
-  if (t.startsWith('force discharge')) return ['sell', who + ' · Selling'];
+  if (t.startsWith('force discharge')) return ['sell', who + ' · Exporting'];
   if (t.startsWith('force charge')) return ['buy', who + ' · Charging'];
   if (t.startsWith('hold')) return ['', who + ' · Hold'];
   return ['self', who + ' · Self-use'];
@@ -152,15 +152,15 @@ function banner(msg) { $('banner').hidden = !msg; if (msg) $('banner').textConte
 
 async function tickLive() {
   try { LIVE = await api('/api/live'); } catch (e) {
-    $('status').className = 'status err'; $('statusText').textContent = 'App offline';
-    banner('Can’t reach the battery app. Is it running on the PC?');
+    $('status').className = 'status err'; $('statusText').textContent = 'Offline';
+    banner('No response from Sundown. Check that the app is running on the hub.');
     return;
   }
   const d = LIVE;
   const [cls, txt] = statusOf(d);
   $('status').className = 'status ' + cls; $('statusText').textContent = txt;
-  banner(!d.inverter ? 'No inverter set up yet. Add its IP in Control → Inverter.' :
-    !d.reading ? 'Waiting for the first inverter reading…' :
+  banner(!d.inverter ? 'No inverter configured. Enter its IP address in Settings → Inverter.' :
+    !d.reading ? 'Waiting for the first inverter reading.' :
     d.age > 30 ? `No fresh inverter data for ${dur(d.age)}${d.error ? ' · ' + d.error : ''}` : null);
   renderHomeLive();
   renderOvernightNote();
@@ -175,16 +175,16 @@ function renderHomeLive() {
   set('h-load', kwHtml(r.load));
   set('h-grid', kwHtml(r.grid));
   $('h-grid').className = 'big ' + (r.grid > 50 ? 'blue' : r.grid < -50 ? 'orange' : '');
-  set('h-gridsub', r.grid > 50 ? '<span class="blue">Selling</span>' : r.grid < -50 ? '<span class="orange">Buying</span>' : 'Balanced');
+  set('h-gridsub', r.grid > 50 ? '<span class="blue">Exporting</span>' : r.grid < -50 ? '<span class="orange">Importing</span>' : 'Balanced');
   set('h-bat', kwHtml(r.bat));
   set('h-batsub', r.bat > 50 ? 'Charging' : r.bat < -50 ? 'Discharging' : 'Idle');
   const stored = r.soc / 100 * cap, usable = Math.max(0, (r.soc - s.floor_soc) / 100 * cap);
   set('h-soc', `${r.soc.toFixed(0)}% <span class="sec">${stored.toFixed(1)} kWh</span>`);
-  set('h-kwh', `${usable.toFixed(1)} kWh usable above the ${s.floor_soc}% floor · ${cap} kWh battery`);
+  set('h-kwh', `${usable.toFixed(1)} kWh usable above ${s.floor_soc}% min SoC · ${cap} kWh capacity`);
   $('h-fill').style.width = Math.min(100, r.soc) + '%';
-  $('h-mark').style.left = stop + '%'; set('h-markl', `Stop ${socTxt(stop)}`);
+  $('h-mark').style.left = stop + '%'; $('h-mark').className = 'smark' + (stop > 70 ? ' hi' : stop < 20 ? ' lo' : ''); set('h-markl', `Stop SoC ${socTxt(stop)}`);
   const avail = Math.max(0, (r.soc - stop) / 100 * cap), wr = sellRate(s, at(new Date(), s.window_start));
-  set('h-avail', `${avail.toFixed(1)} kWh above stop SoC · worth ≈ ${money(avail * wr, false)} at ${cents(wr)}`);
+  set('h-avail', `${avail.toFixed(1)} kWh available to export above stop SoC · ≈ ${money(avail * wr, false)} at ${cents(wr)}`);
   renderTonight();
 }
 
@@ -197,19 +197,19 @@ function renderTonight() {
   const avail = Math.max(0, (r.soc - stop) / 100 * s.battery_kwh);
   set('t-title', `Tonight's export · ${winLabel(s)}`);
   if (!d.control_enabled) {
-    set('t-main', 'Control is off'); set('t-sub', 'Turn on automatic control in the Control tab to sell in the window.');
+    set('t-main', 'Control off'); set('t-sub', 'Turn on automatic control in the Control tab to export during the window.');
   } else if (now < ws) {
     set('t-main', `Starts in ${dur((ws - now) / 1000)}`);
     const wr = sellRate(s, ws);
-    set('t-sub', `${avail.toFixed(1)} kWh ready to sell · ≈ ${money(avail * wr, false)} at ${cents(wr)}`);
+    set('t-sub', `${avail.toFixed(1)} kWh available · ≈ ${money(avail * wr, false)} at ${cents(wr)}`);
   } else if (now < we) {
     const selling = (d.target || '').startsWith('force discharge');
     set('t-main', `<span class="blue">${money(n ? n.usd : 0)}</span> <small>so far</small>`);
     set('t-sub', `${kwh(n ? n.kwh : 0)} exported · ${dur((we - now) / 1000)} left · ` +
-      (selling ? `selling down to ${socTxt(stop)}` : `stopped: ${esc(d.target)}`));
+      (selling ? `discharging to ${socTxt(stop)}` : `stopped: ${esc(d.target)}`));
   } else {
     set('t-main', `<span class="blue">${money(n ? n.usd : 0)}</span> <small>earned</small>`);
-    set('t-sub', n && n.soc_start != null ? `${kwh(n.kwh)} exported · battery ${socTxt(n.soc_start)} → ${socTxt(n.soc_end)}` : 'No data for tonight’s window');
+    set('t-sub', n && n.soc_start != null ? `${kwh(n.kwh)} exported · battery ${socTxt(n.soc_start)} → ${socTxt(n.soc_end)}` : 'No data for tonight’s export window');
   }
   renderExtra();
 }
@@ -218,7 +218,7 @@ async function loadSummary() {
   try { SUM = await api('/api/summary'); } catch (e) { return; }
   const t = SUM.today, net = t.net_usd;
   set('h-earned', money(net));
-  set('h-net', `${money(t.exp_usd, false)} earned − ${money(t.imp_usd, false)} bought − ${money(t.supply_usd, false)} supply`); $('h-earned').className = 'hero ' + (net >= -0.005 ? 'blue' : 'orange');
+  set('h-net', `${money(t.exp_usd, false)} export − ${money(t.imp_usd, false)} import − ${money(t.supply_usd, false)} supply`); $('h-earned').className = 'hero ' + (net >= -0.005 ? 'blue' : 'orange');
   set('h-exp', `${kwh(t.exp)} · ${money(t.exp_usd, false)}`);
   set('h-imp', `${kwh(t.imp)} · ${money(t.imp_usd, false)}`);
   const o = SUM.overnight, last = o.nights.find(x => x.complete);
@@ -240,9 +240,9 @@ function renderExtra() {
   if (!X.dirty) $('x-range').value = saved;
   const v = +$('x-range').value, base = rv.base, stop = Math.min(100, base + v);
   const kept = (stop - base) / 100 * capOf(), rate = sellRate(s, at(now, s.window_start));
-  set('x-val', v ? `+${v}% · ${kept.toFixed(1)} kWh` : 'Off');
-  let note = `Left in battery: <b>${socTxt(stop)}</b>` + (v ? ` · <span class="orange">−${money(kept * rate, false)}</span>` : '');
-  if (X.busy) note += ' · saving…';
+  set('x-val', v ? `+${v}% · ${kept.toFixed(1)} kWh` : 'None');
+  let note = `Stop SoC tonight: <b>${socTxt(stop)}</b>` + (v ? ` · <span class="orange">−${money(kept * rate, false)}</span>` : '');
+  if (X.busy) note += ' · saving';
   else if (v && v === saved) note += ' · <span class="xset">✓</span>';
   set('x-note', note);
 }
@@ -257,11 +257,11 @@ function renderOvernightNote() {
   const d = LIVE; if (!d || !d.reserve) return;
   const s = d.settings, rv = d.reserve;
   let t;
-  const ex = rv.extra ? ` <span class="xset">+${socTxt(rv.extra)} extra tonight</span>` : '';
-  if (rv.source === 'smart') t = `Smart reserve: stopping at <b>${socBoth(rv.stop)}</b> = avg ${kwh(rv.avg)} (last ${rv.count} nights) + ${kwh(s.reserve_buffer_kwh)} buffer above the ${s.floor_soc}% floor.${ex}`;
-  else if (rv.source === 'learning') t = `Learning: <b>${rv.count} of ${rv.learn_nights}</b> nights logged. Using fixed ${socBoth(rv.stop)} until then.${ex}`;
-  else if (rv.smart_stop != null) t = `Fixed stop ${socBoth(rv.stop)}. Smart would use <b>${socTxt(rv.smart_stop)}</b> (avg ${kwh(rv.avg)} + ${kwh(s.reserve_buffer_kwh)} buffer).${ex}`;
-  else t = `Fixed stop ${socBoth(rv.stop)}. Smart reserve needs a full night of data first.${ex}`;
+  const ex = rv.extra ? ` <span class="xset">+${socTxt(rv.extra)} extra reserve tonight</span>` : '';
+  if (rv.source === 'smart') t = `Smart stop SoC <b>${socBoth(rv.stop)}</b>: ${kwh(rv.avg)} average over ${rv.count} nights + ${kwh(s.reserve_buffer_kwh)} buffer, above ${s.floor_soc}% min SoC.${ex}`;
+  else if (rv.source === 'learning') t = `Learning: <b>${rv.count} of ${rv.learn_nights}</b> nights logged. Fixed stop SoC ${socBoth(rv.stop)} until then.${ex}`;
+  else if (rv.smart_stop != null) t = `Fixed stop SoC ${socBoth(rv.stop)}. Smart would set <b>${socTxt(rv.smart_stop)}</b> (${kwh(rv.avg)} average + ${kwh(s.reserve_buffer_kwh)} buffer).${ex}`;
+  else t = `Fixed stop SoC ${socBoth(rv.stop)}. Smart needs at least one full night of data.${ex}`;
   set('o-sug', t);
 }
 
@@ -338,10 +338,10 @@ LOADERS.energy = async () => {
   try { d = await api(`/api/energy?start=${R.a}&end=${R.b}&bucket=${R.bucket}`); } catch (e) { set('e-label', 'Error: ' + esc(e.message)); return; }
   const t = d.total, s = LIVE ? LIVE.settings : null, usd = E.unit === 'usd';
   const tiles = usd ? [
-    ['Earned', money(t.exp_usd), 'blue'], ['Grid cost', money(-t.imp_usd), 'orange'],
+    ['Export earnings', money(t.exp_usd), 'blue'], ['Import cost', money(-t.imp_usd), 'orange'],
     ['Supply charge', money(-t.supply_usd), 'orange'], ['Net', money(t.net_usd), t.net_usd >= 0 ? 'blue' : 'orange'],
   ] : [
-    ['Exported', kwh(t.exp), 'blue'], ['Imported', kwh(t.imp), 'orange'], ['Solar made', kwh(t.pv), ''], ['House used', kwh(t.load), ''],
+    ['Exported', kwh(t.exp), 'blue'], ['Imported', kwh(t.imp), 'orange'], ['Solar generated', kwh(t.pv), ''], ['Load', kwh(t.load), ''],
   ];
   $('e-tiles').className = 'g2 four';
   set('e-tiles', tiles.map(([l, v, c]) => `<div class="card sm"><div class="lbl">${l}</div><div class="big ${c}">${v}</div></div>`).join(''));
@@ -361,13 +361,13 @@ LOADERS.energy = async () => {
   set('e-billtitle', 'Grid bill · ' + esc(R.label));
   const billLine = (kind, p) => `<div>${kind} · ${esc(p.name)}<div class="s">${periodTxt(p) ? periodTxt(p) + ' · ' : ''}${kwh(p.kwh)} × ${cents(p.rate)}</div></div>`;
   set('e-bill',
-    t.export_by.map(p => billLine('Sell', p) + `<div class="v blue">${money(p.usd)}</div>`).join('') +
-    t.import_by.map(p => billLine('Buy', p) + `<div class="v orange">${money(-p.usd)}</div>`).join('') +
+    t.export_by.map(p => billLine('Export', p) + `<div class="v blue">${money(p.usd)}</div>`).join('') +
+    t.import_by.map(p => billLine('Import', p) + `<div class="v orange">${money(-p.usd)}</div>`).join('') +
     `<div>Daily supply charge<div class="s">${t.supply_days} day${t.supply_days === 1 ? '' : 's'} × ${s ? money(s.supply_daily, false) : ''}</div></div><div class="v orange">${money(-t.supply_usd)}</div>
      <div class="tot">Net</div><div class="v tot ${t.net_usd >= 0 ? 'blue' : 'orange'}">${money(t.net_usd)}</div>`);
   set('e-more', `
-    <div>Solar made</div><div class="v">${kwh(t.pv)}</div>
-    <div>House used</div><div class="v">${kwh(t.load)}</div>
+    <div>Solar generated</div><div class="v">${kwh(t.pv)}</div>
+    <div>Load</div><div class="v">${kwh(t.load)}</div>
     <div>Battery charged</div><div class="v">${kwh(t.chg)}</div>
     <div>Battery discharged</div><div class="v">${kwh(t.dis)}</div>
     <div>Hours of data</div><div class="v">${(t.secs / 3600).toFixed(1)} h</div>`);
@@ -382,9 +382,9 @@ LOADERS.earnings = async () => {
   if (s) {
     const row = (p, cls) => `<div>${esc(p.name)}<div class="s">${periodTxt(p)}</div></div><div class="v ${cls}">${cents(p.rate)}/kWh</div>`;
     set('r-rates',
-      '<div class="tot blue" style="border:0;padding:0">Sell</div><div></div>' +
+      '<div class="tot blue" style="border:0;padding:0">Export (feed-in)</div><div></div>' +
       s.export_tariffs.map(p => row(p, 'blue')).join('') + row({name: 'All other times', rate: s.export_default}, '') +
-      '<div class="tot orange">Buy</div><div class="tot"></div>' +
+      '<div class="tot orange">Import</div><div class="tot"></div>' +
       s.import_tariffs.map(p => row(p, 'orange')).join('') + row({name: s.import_tariffs.length ? 'All other times' : 'Any time', rate: s.import_default}, 'orange') +
       `<div class="tot">Supply charge</div><div class="v tot">${+(s.supply_daily * 100).toFixed(4)}c/day</div>`);
   }
@@ -394,20 +394,20 @@ LOADERS.earnings = async () => {
   try { rows = await api(`/api/nightly?start=${R.a}&end=${R.b}`); } catch (e) { set('n-label', 'Error: ' + esc(e.message)); return; }
   const withData = rows.filter(r => r.secs > 0);
   const tot = withData.reduce((a, r) => a + r.usd, 0), k = withData.reduce((a, r) => a + r.kwh, 0);
-  set('n-herol', `Earned in export window · ${esc(R.label)}`);
+  set('n-herol', `Export window earnings · ${esc(R.label)}`);
   set('n-hero', money(tot)); $('n-hero').className = 'hero ' + (tot >= 0 ? 'blue' : 'orange');
   set('n-kwh', kwh(k));
   set('n-avg', withData.length ? `${money(tot / withData.length)} · ${kwh(k / withData.length)}` : '–');
   draw('c-nightly', 'bar', rows.map(r => bucketLabel(r.d, 'day', R.days)), [bar('Earned', rows.map(r => r.usd), COL.exp)],
     chartOpts(v => '$' + v.toFixed(2), {legend: false, xticks: 16}));
-  set('n-table', '<tr><th>Night</th><th>Battery</th><th>Exported</th><th>Earned</th></tr>' + (withData.length ? withData.slice().reverse().map(r =>
+  set('n-table', '<tr><th>Night</th><th>SoC</th><th>Exported</th><th>Earned</th></tr>' + (withData.length ? withData.slice().reverse().map(r =>
     `<tr><td>${new Date(r.d + 'T00:00').toLocaleDateString('en-AU', {weekday: 'short', day: 'numeric', month: 'short'})}</td>
      <td>${r.soc_start.toFixed(0)}% → ${r.soc_end.toFixed(0)}%</td><td>${kwh(r.kwh)}</td><td class="blue">${money(r.usd)}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="empty">No export-window data in this period yet.</td></tr>'));
+    : '<tr><td colspan="4" class="empty">No export window data for this period.</td></tr>'));
 };
 
 /* ---------------- CONTROL ---------------- */
-const MODES = [['auto', 'Auto'], ['self', 'Self-use'], ['sell', 'Sell'], ['charge', 'Charge'], ['hold', 'Hold']];
+const MODES = [['auto', 'Auto'], ['self', 'Self-use'], ['sell', 'Discharge'], ['charge', 'Charge'], ['hold', 'Hold']];
 const DURS = [['15m', 15], ['30m', 30], ['1h', 60], ['2h', 120], ['4h', 240], ['No limit', 0]];
 const K = {mode: null, dur: 60, formFilled: false};
 $('k-seg').innerHTML = MODES.map(([v, l]) => `<button data-m="${v}">${l}</button>`).join('');
@@ -418,11 +418,11 @@ $('k-dur').onclick = e => { const d = e.target.dataset.d; if (d) { K.dur = +d; r
 function modeDesc(m, s) {
   const stop = effStop(LIVE), p = (s.max_power / 1000).toFixed(1) + ' kW';
   return {
-    auto: `Sells at ${p} from ${winLabel(s)} down to ${stop}%, self-use the rest of the time.`,
-    self: 'Battery only powers the house. No selling.',
-    sell: `Sells to the grid at ${p} now, down to ${stop}%.`,
-    charge: `Charges the battery at ${p} from solar and grid.`,
-    hold: 'Battery stays put. House runs off solar and grid.',
+    auto: `Forced discharge at ${p} from ${winLabel(s)} down to ${stop}% SoC. Self-consumption at all other times.`,
+    self: 'Self-consumption only. No forced export.',
+    sell: `Forced discharge at ${p} now, down to ${stop}% SoC.`,
+    charge: `Forced charge at ${p} from solar and grid.`,
+    hold: 'Battery held idle. Load supplied by solar and grid.',
   }[m];
 }
 function inverterText(r) {
@@ -439,20 +439,21 @@ function renderControl() {
   set('k-state', on ? 'On' : 'Off');
   const now = new Date(), inWin = d.in_window;
   set('k-info', `
-    <div class="k">Inverter now</div><div class="v">${esc(inverterText(d.reading))}</div>
-    <div class="k">App wants</div><div class="v">${esc(d.target)}${d.target !== 'not controlling' ? (d.confirmed ? ' <span class="sub" style="color:var(--green)">✓ confirmed</span>' : ' <span class="sub">sending…</span>') : ''}</div>
-    <div class="k">Export window</div><div class="v">${winLabel(s)} · ${inWin ? '<span class="blue">active now</span>' : now < at(now, s.window_start) ? 'starts ' + hhmm12(s.window_start) : 'done for today'}</div>
-    <div class="k">Stop / floor</div><div class="v">${socTxt(effStop(d))}${d.reserve.extra ? ` <span class="xset">(+${d.reserve.extra}% tonight)</span>` : ''} <span class="sub">(${{smart: 'smart', learning: 'fixed · learning', fixed: 'fixed'}[d.reserve.source]})</span> / ${s.floor_soc}%</div>
+    <div class="k">Inverter mode</div><div class="v">${esc(inverterText(d.reading))}</div>
+    <div class="k">Commanded</div><div class="v">${esc(d.target)}${d.target !== 'not controlling' ? (d.confirmed ? ' <span class="sub" style="color:var(--green)">✓ confirmed</span>' : ' <span class="sub">sending</span>') : ''}</div>
+    <div class="k">Export window</div><div class="v">${winLabel(s)} · ${inWin ? '<span class="blue">active</span>' : now < at(now, s.window_start) ? 'starts ' + hhmm12(s.window_start) : 'finished for today'}</div>
+    <div class="k">Stop SoC</div><div class="v">${socTxt(effStop(d))}${d.reserve.extra ? ` <span class="xset">(+${d.reserve.extra}% extra tonight)</span>` : ''} <span class="sub">(${{smart: 'smart', learning: 'fixed · learning', fixed: 'fixed'}[d.reserve.source]})</span></div>
+    <div class="k">Min SoC</div><div class="v">${s.floor_soc}%</div>
     ${d.error ? `<div class="k">Last error</div><div class="v orange">${esc(d.error)}</div>` : ''}`);
 
   if (!K.mode) K.mode = ov ? ov.mode : 'auto';
   $('k-seg').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.m === K.mode); b.disabled = !on; });
   $('k-dur').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.d === K.dur));
-  set('k-desc', on ? modeDesc(K.mode, s) : 'Turn on automatic control (switch above) to use modes.');
+  set('k-desc', on ? modeDesc(K.mode, s) : 'Turn on automatic control (switch above) to use the modes.');
   const lbl = MODES.find(m => m[0] === K.mode)[1], durL = DURS.find(x => x[1] === K.dur)[0];
   $('k-durwrap').hidden = !on || K.mode === 'auto';
-  set('k-start', K.dur ? `Start ${lbl} · ${durL}` : `Start ${lbl} · until I change it`);
-  set('k-durnote', K.dur ? "Goes back to Auto by itself when the time’s up." : 'Stays on until you pick another mode. An app restart goes back to Auto.');
+  set('k-start', K.dur ? `Start ${lbl} · ${durL}` : `Start ${lbl} · no time limit`);
+  set('k-durnote', K.dur ? 'Returns to Auto when the time ends.' : 'Runs until another mode is chosen. Returns to Auto if the app restarts.');
   $('k-ovr').hidden = !ov;
   if (ov) {
     const ml = MODES.find(m => m[0] === ov.mode)[1];
@@ -467,7 +468,7 @@ async function act(fn, after) {
 }
 $('k-switch').onclick = () => {
   const on = LIVE && LIVE.control_enabled;
-  if (!on && !confirm('Turn on automatic control?\n\nThe app will force-discharge the battery in the export window and switch the inverter between modes.')) return;
+  if (!on && !confirm('Turn on automatic control?\n\nSundown will force-discharge the battery during the export window and switch the inverter between modes.')) return;
   act(() => api('/api/control', {enabled: !on}), () => { K.mode = 'auto'; });
 };
 $('k-start').onclick = () => act(() => api('/api/override', {mode: K.mode, minutes: K.dur}));
@@ -488,11 +489,15 @@ $('s-form').onsubmit = async e => {
     if (!el.name) continue;
     body[el.name] = el.type === 'time' ? el.value : el.hasAttribute('data-cents') ? +el.value / 100 : +el.value;
   }
+  Object.assign(body, {
+    reserve_mode: RV.mode, learn_nights: +$('rv-learn_nights').value, reserve_buffer_kwh: +$('rv-reserve_buffer_kwh').value,
+    reserve_until: $('rv-reserve_until').value, stop_soc: +$('rv-stop_soc').value, learn_then_auto: $('rv-learn_then_auto').checked,
+  });
   const msg = $('s-msg');
   try {
     const s = await api('/api/settings', body);
-    fillForm(s); msg.className = 'sub ok'; msg.textContent = 'Saved';
-    await tickLive();
+    await tickLive(); fillForm(s); rvFill(s); renderControl();
+    msg.className = 'sub ok'; msg.textContent = 'Saved';
   } catch (err) { msg.className = 'sub err'; msg.textContent = err.message; }
   setTimeout(() => { msg.textContent = ''; }, 5000);
 };
@@ -510,28 +515,18 @@ function renderReserve() {
   const d = LIVE; if (!d || !d.reserve) return;
   const s = d.settings, rv = d.reserve, mode = RV.mode || s.reserve_mode;
   $('rv-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+  $('rv-smart').hidden = mode !== 'smart';
+  $('rv-stopt').textContent = mode === 'smart' ? 'Stop SoC while learning (%)' : 'Stop SoC (%)';
   const buf = +$('rv-reserve_buffer_kwh').value || s.reserve_buffer_kwh;
-  const calc = rv.avg != null ? `${s.floor_soc}% floor + (avg ${kwh(rv.avg)} over ${rv.count} night${rv.count === 1 ? '' : 's'} + ${kwh(buf)} buffer) ÷ ${s.battery_kwh} kWh` : '';
+  const calc = rv.avg != null ? `${s.floor_soc}% min SoC + (${kwh(rv.avg)} average over ${rv.count} night${rv.count === 1 ? '' : 's'} + ${kwh(buf)} buffer) ÷ ${s.battery_kwh} kWh` : '';
   let t;
-  if (rv.source === 'smart') t = `Tonight the battery stops selling at <b>${socBoth(rv.base)}</b><div class="sub">${calc}</div><div class="sub" style="margin-top:6px">Keeps learning: uses your latest ${rv.learn_nights} full nights, updated every morning, so it follows the seasons.</div>`;
-  else if (mode === 'smart') t = `Learning: <b>${rv.count} of ${rv.learn_nights}</b> full nights logged. Until then it uses the fixed ${s.stop_soc}%.` + (rv.avg != null ? `<div class="sub">So far it would be ${rv.smart_stop}% = ${calc}</div>` : '');
-  else t = `Using the fixed stop SoC <b>${rv.stop}%</b>.` + (rv.avg != null ? `<div class="sub">Smart would be ${rv.smart_stop}% = ${calc}${rv.ready ? '' : ` · ${rv.count} of ${rv.learn_nights} nights logged`}</div>` : `<div class="sub">No full night logged yet (${hhmm12(s.window_end)}–${hhmm12(s.reserve_until)}).</div>`);
-  if (!d.control_enabled && s.learn_then_auto) t += `<div class="sub blue" style="margin-top:6px">Automatic control turns on by itself after night ${rv.learn_nights}${s.learn_started ? ' (waiting since ' + new Date(s.learn_started * 1000).toLocaleDateString('en-AU', {day: 'numeric', month: 'short'}) + ')' : ''}.</div>`;
+  if (rv.source === 'smart') t = `Tonight's stop SoC: <b>${socBoth(rv.base)}</b>, the average overnight load plus the buffer.<div class="sub">${calc}</div><div class="sub" style="margin-top:6px">Recalculated each night from the latest ${rv.learn_nights} nights, so it tracks seasonal load.</div>`;
+  else if (mode === 'smart') t = `Learning: <b>${rv.count} of ${rv.learn_nights}</b> nights logged. Stop SoC is ${s.stop_soc}% until then.` + (rv.avg != null ? `<div class="sub">Smart value so far: ${rv.smart_stop}% = ${calc}</div>` : '');
+  else t = `Stop SoC: <b>${rv.stop}%</b>.` + (rv.avg != null ? `<div class="sub">Smart would set ${rv.smart_stop}% = ${calc}${rv.ready ? '' : ` · ${rv.count} of ${rv.learn_nights} nights logged`}</div>` : `<div class="sub">No complete night logged yet (${hhmm12(s.window_end)}–${hhmm12(s.reserve_until)}).</div>`);
+  if (!d.control_enabled && s.learn_then_auto) t += `<div class="sub blue" style="margin-top:6px">Automatic control turns on after night ${rv.learn_nights}${s.learn_started ? ' (waiting since ' + new Date(s.learn_started * 1000).toLocaleDateString('en-AU', {day: 'numeric', month: 'short'}) + ')' : ''}.</div>`;
   set('rv-status', t);
   $('rv-autowrap').hidden = d.control_enabled;
 }
-$('rv-save').onclick = async () => {
-  const msg = $('rv-msg');
-  try {
-    const s = await api('/api/settings', {
-      reserve_mode: RV.mode, learn_nights: +$('rv-learn_nights').value, reserve_buffer_kwh: +$('rv-reserve_buffer_kwh').value,
-      reserve_until: $('rv-reserve_until').value, stop_soc: +$('rv-stop_soc').value, learn_then_auto: $('rv-learn_then_auto').checked,
-    });
-    await tickLive(); rvFill(s); K.formFilled = false; renderControl();
-    msg.className = 'sub ok'; msg.textContent = 'Saved';
-  } catch (err) { msg.className = 'sub err'; msg.textContent = err.message; }
-  setTimeout(() => { msg.textContent = ''; }, 6000);
-};
 
 /* fact sheet import */
 let IMP = null;
@@ -540,8 +535,8 @@ $('im-clear').onclick = () => { $('im-file').value = ''; $('im-clear').hidden = 
 $('im-read').onclick = async () => {
   const fd = new FormData(), f = $('im-file').files[0], txt = $('im-text').value.trim();
   if (txt) fd.append('text', txt); else if (f) fd.append('file', f);   // pasted text wins over a chosen file
-  else { $('im-preview').hidden = false; $('im-preview').innerHTML = '<div class="pv"><div class="warn">Choose a fact sheet or paste the plan text first.</div></div>'; return; }
-  const box = $('im-preview'); box.hidden = false; box.innerHTML = '<span class="sub">Reading…</span>';
+  else { $('im-preview').hidden = false; $('im-preview').innerHTML = '<div class="pv"><div class="warn">Choose a fact sheet or paste the rates first.</div></div>'; return; }
+  const box = $('im-preview'); box.hidden = false; box.innerHTML = '<span class="sub">Reading</span>';
   try {
     const r = await fetch('/api/tariffs/parse', {method: 'POST', body: fd});
     if (r.status === 401) { location.href = '/login'; return; }
@@ -553,11 +548,11 @@ $('im-read').onclick = async () => {
 function tariffRows(p) {
   const rows = (list, def, cls) => list.map(x => `<div>${esc(x.name)}<div class="s">${periodTxt(x)}</div></div><div class="v ${cls}">${cents(x.rate)}</div>`).join('') +
     (def != null ? `<div>${list.length ? 'All other times' : 'Any time'}</div><div class="v ${cls}">${cents(def)}</div>` : '<div class="s">not found</div><div></div>');
-  return `<h4 class="orange">Buy</h4><div class="bill">${rows(p.import_tariffs, p.import_default, 'orange')}</div>
-    <h4 class="blue">Sell</h4><div class="bill">${rows(p.export_tariffs, p.export_default, 'blue')}</div>
+  return `<h4 class="orange">Import</h4><div class="bill">${rows(p.import_tariffs, p.import_default, 'orange')}</div>
+    <h4 class="blue">Export (feed-in)</h4><div class="bill">${rows(p.export_tariffs, p.export_default, 'blue')}</div>
     <h4>Supply</h4><div class="bill"><div>Daily supply charge</div><div class="v">${p.supply_daily != null ? +(p.supply_daily * 100).toFixed(4) + 'c/day' : 'not found'}</div></div>`;
 }
-function bestSell(p) {  // highest-paying sell period, if it fits inside one day
+function bestSell(p) {  // highest-paying export period, if it fits inside one day
   const b = [...p.export_tariffs].sort((x, y) => y.rate - x.rate)[0];
   return b && b.start < b.end ? b : null;
 }
@@ -576,7 +571,7 @@ function renderImport() {
     <div class="sub">${[p.retailer, p.distributor, p.release_date && 'from ' + p.release_date].filter(Boolean).map(esc).join(' · ')}</div>
     ${tariffRows(p)}
     ${p.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join('')}
-    ${best ? `<label class="check"><input type="checkbox" id="im-win" checked><span>Also set the export window to ${periodTxt(best)} (best sell rate)</span></label>` : ''}
+    ${best ? `<label class="check"><input type="checkbox" id="im-win" checked><span>Also set the export window to ${periodTxt(best)} (highest feed-in rate)</span></label>` : ''}
     <div class="acts"><button class="btn sm" id="im-cancel">Cancel</button><button class="btn sm blue" id="im-apply"${p.overlap ? ' disabled' : ''}>Use these tariffs</button></div></div>`;
   $('im-cancel').onclick = () => { box.hidden = true; IMP = null; };
   $('im-apply').onclick = async () => {
@@ -596,12 +591,12 @@ const TFBOX = {export_tariffs: 'tf-export', import_tariffs: 'tf-import'};
 function tfRow(p, i) {
   const r = p.rate === '' || p.rate == null ? '' : +(p.rate * 100).toFixed(4);
   return `<div class="trow" data-i="${i}">
-    <input class="tn" placeholder="Name, e.g. Peak" value="${esc(p.name)}" aria-label="Name">
-    <input class="ts" type="time" value="${esc(p.start)}" aria-label="From">
-    <input class="te" type="time" value="${esc(p.end)}" aria-label="To">
-    <select class="td" aria-label="Days">${[['all', 'Every day'], ['weekdays', 'Weekdays'], ['weekends', 'Weekends']].map(([v, l]) => `<option value="${v}"${p.days === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
-    <input class="tr" type="number" step="any" placeholder="c/kWh" value="${r}" aria-label="Price c/kWh">
-    <button class="tx" data-del="${i}" aria-label="Remove">✕</button></div>`;
+    <label class="tc tcn"><span>Name</span><input class="tn" placeholder="e.g. Peak" value="${esc(p.name)}"></label>
+    <label class="tc tcs"><span>From</span><input class="ts" type="time" value="${esc(p.start)}"></label>
+    <label class="tc tce"><span>To</span><input class="te" type="time" value="${esc(p.end)}"></label>
+    <label class="tc tcd"><span>Days</span><select class="td">${[['all', 'Every day'], ['weekdays', 'Weekdays'], ['weekends', 'Weekends']].map(([v, l]) => `<option value="${v}"${p.days === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="tc tcr"><span>Rate (c/kWh)</span><input class="tr" type="number" step="any" inputmode="decimal" value="${r}"></label>
+    <button class="tx" data-del="${i}" aria-label="Remove period">Remove</button></div>`;
 }
 function tfRead() {
   for (const k in TFBOX) {
@@ -633,7 +628,7 @@ function tfCheck() {
     rows.forEach((el, i) => el.classList.toggle('clash', !!c && c.includes(i)));
     if (c && !bad) {
       const n = i => TF[k][i].name || 'Period ' + (i + 1);
-      bad = `${k === 'export_tariffs' ? 'Sell' : 'Buy'}: ${n(c[0])} and ${n(c[1])} overlap. Change the times.`;
+      bad = `${k === 'export_tariffs' ? 'Export' : 'Import'}: ${n(c[0])} and ${n(c[1])} overlap. Change the times.`;
     }
   }
   const msg = $('tf-msg');
@@ -643,7 +638,7 @@ function tfCheck() {
 }
 function tfRender() {
   for (const k in TFBOX) {
-    $(TFBOX[k]).innerHTML = TF[k].length ? TF[k].map(tfRow).join('') : `<div class="empty">No periods: one price all day.</div>`;
+    $(TFBOX[k]).innerHTML = TF[k].length ? TF[k].map(tfRow).join('') : `<div class="empty">No periods. One rate applies at all times.</div>`;
     $(TFBOX[k]).onclick = e => { const i = e.target.dataset.del; if (i !== undefined) { tfRead(); TF[k].splice(+i, 1); tfRender(); } };
     $(TFBOX[k]).oninput = $(TFBOX[k]).onchange = tfCheck;
   }
@@ -667,7 +662,7 @@ $('tf-save').onclick = async () => {
   if (!tfCheck()) return;
   const msg = $('tf-msg');
   for (const k in TF) for (const p of TF[k]) if (p.rate === '' || !p.start || !p.end) {
-    msg.className = 'sub err'; msg.textContent = 'Every period needs a from, to and price'; return;
+    msg.className = 'sub err'; msg.textContent = 'Every period needs a start time, end time and rate.'; return;
   }
   try {
     const s = await api('/api/settings', {
@@ -684,17 +679,17 @@ $('tf-save').onclick = async () => {
 function renderUpdate(u) {
   if (!u) return;
   const day = t => t ? new Date(t * 1000).toLocaleDateString('en-AU', {day: 'numeric', month: 'short', year: 'numeric'}) : '';
-  const ver = u.git ? `Version ${esc(u.commit)} (${day(u.time)})` : 'Not installed with git clone: update by hand';
+  const ver = u.git ? `Version ${esc(u.commit)} (${day(u.time)})` : 'Not a git install. Update manually.';
   const st = u.behind > 0 ? ` · <span class="orange"><b>${u.behind} update${u.behind > 1 ? 's' : ''} available</b></span>`
     : u.error ? ` · ${esc(u.error)}` : u.checked ? ' · up to date' : '';
-  set('u-msg', ver + st + (u.updating ? ' · updating…' : ''));
+  set('u-msg', ver + st + (u.updating ? ' · updating' : ''));
   $('u-now').hidden = !(u.git && u.behind > 0);
   $('u-check').disabled = $('u-auto').disabled = !u.git;
   $('u-auto').checked = !!u.auto;
 }
-$('u-check').onclick = async () => { set('u-msg', 'Checking…'); try { renderUpdate(await api('/api/update', {action: 'check'})); } catch (e) { set('u-msg', esc(e.message)); } };
+$('u-check').onclick = async () => { set('u-msg', 'Checking'); try { renderUpdate(await api('/api/update', {action: 'check'})); } catch (e) { set('u-msg', esc(e.message)); } };
 $('u-now').onclick = async () => {
-  if (!confirm('Update now?\n\nThe app restarts (about a minute); the battery goes to self-use meanwhile.')) return;
+  if (!confirm('Install the update now?\n\nThe app restarts, which takes about a minute. The inverter is set to self-consumption first.')) return;
   try { const r = await api('/api/update', {action: 'now'}); set('u-msg', esc(r.msg)); setTimeout(() => location.reload(), 45000); }
   catch (e) { set('u-msg', `<span class="orange">${esc(e.message)}</span>`); }
 };
@@ -706,10 +701,10 @@ async function loadSystem() {
   const remote = !['localhost', '127.0.0.1'].includes(location.hostname);
   set('y-info', `
     <div class="k">Inverter</div><div class="v">${esc(y.inverter)} · port 502</div>
-    <div class="k">App running since</div><div class="v">${new Date(y.started * 1000).toLocaleString('en-AU', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</div>
+    <div class="k">Running since</div><div class="v">${new Date(y.started * 1000).toLocaleString('en-AU', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</div>
     <div class="k">Readings logged</div><div class="v">${y.readings.toLocaleString()}${y.first ? ' since ' + new Date(y.first * 1000).toLocaleDateString('en-AU', {day: 'numeric', month: 'short'}) : ''}</div>
     <div class="k">Database</div><div class="v">${y.db_mb} MB</div>
-    <div class="k">Phone / remote login</div><div class="v">${y.password_set ? 'Password set' + (remote ? ' · <a class="link" href="/logout">Log out</a>' : '') : '<span class="orange">Not set</span> · run <b>python app.py --set-password</b>'}</div>
+    <div class="k">Remote login</div><div class="v">${y.password_set ? 'Password set' + (remote ? ' · <a class="link" href="/logout">Log out</a>' : '') : '<span class="orange">Not set</span> · run <b>python app.py --set-password</b>'}</div>
     <div class="k">Remote (Firebase)</div><div class="v">${esc(y.remote)}${y.remote_push ? ' · pushed ' + tm(y.remote_push) : ''}${y.remote_error ? ' · <span class="orange">' + esc(y.remote_error) + '</span>' : ''}</div>
     ${y.error ? `<div class="k">Last inverter error</div><div class="v orange">${esc(y.error)}</div>` : ''}`);
 }
@@ -722,11 +717,11 @@ async function loadRemote(fill) {
   if (fill) { $('ra-site_name').value = r.site_name; $('ra-owner_name').value = r.owner_name; }
   raPeople(r);
   set('ra-proj', r.project ? `· ${esc(r.project)}${r.config_source === 'file' ? ' (built in)' : ''}` : '· not set');
-  set('ra-cfgnote', r.config_source === 'file' ? 'Comes with this copy of the app. Nothing to set up.'
-    : r.project ? 'Using the config pasted here.' : 'No Firebase set up. See “Remote access” in the README to make your own (free), or get a copy of the app that has it built in.');
+  set('ra-cfgnote', r.config_source === 'file' ? 'Included with this copy of the app. No setup needed.'
+    : r.project ? 'Using the config pasted here.' : 'No Firebase project configured. See “Remote access” in the README to create one (free tier).');
   let st;
-  if (!r.enabled) st = r.project ? (r.emails.length ? 'Off.' : 'Off. Add your Google email under Full control, then switch it on.') : 'Off. Needs a Firebase project first (see below).';
-  else if (r.state === 'connected') st = `<span class="xset">✓ Connected</span> · updated ${r.last_push ? tm(r.last_push) : '–'}<div class="sub" style="margin-top:4px">On your phone open <a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> and sign in with Google.</div>`;
+  if (!r.enabled) st = r.project ? (r.emails.length ? 'Off.' : 'Off. Add a Google email under Full control, then switch it on.') : 'Off. A Firebase project is required (see below).';
+  else if (r.state === 'connected') st = `<span class="xset">✓ Connected</span> · updated ${r.last_push ? tm(r.last_push) : '–'}<div class="sub" style="margin-top:4px">On the phone, open <a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> and sign in with Google.</div>`;
   else st = `<span class="orange">${esc(r.state)}</span>${r.error ? `<div class="sub">${esc(r.error)}</div>` : ''}`;
   set('ra-status', st);
 }
@@ -746,7 +741,7 @@ function raPeople(r) {
   for (const k of ['emails', 'viewers']) {
     $('ra-list-' + k).innerHTML = r[k].length
       ? r[k].map(e => `<div class="prow"><span>${esc(e)}</span><button class="tx" data-k="${k}" data-e="${esc(e)}" aria-label="Remove ${esc(e)}">✕</button></div>`).join('')
-      : `<div class="empty">${k === 'emails' ? 'No one yet. Add your own Google email.' : 'No one.'}</div>`;
+      : `<div class="empty">${k === 'emails' ? 'None. Add your own Google email.' : 'None.'}</div>`;
   }
 }
 async function raSet(k, list) {
@@ -758,7 +753,7 @@ document.querySelectorAll('.padd').forEach(f => f.onsubmit = async e => {
   e.preventDefault();
   const k = f.dataset.list, inp = f.querySelector('input'), v = inp.value.trim().toLowerCase();
   if (!v) return;
-  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v)) { $('ra-pmsg').textContent = "That isn't an email address"; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v)) { $('ra-pmsg').textContent = 'Enter a valid email address.'; return; }
   if (RA[k].includes(v)) { inp.value = ''; return; }
   if (await raSet(k, [...RA[k], v])) inp.value = '';
 });
@@ -769,7 +764,134 @@ $('remotecard').addEventListener('click', e => {
 $('ra-save').onclick = () => saveRemote();
 $('ra-switch').onclick = () => saveRemote({enabled: !RA.enabled});
 
-LOADERS.control = () => { $('iv-box').load(); loadRemote(true); K.formFilled = false; renderControl(); loadSystem(); if (LIVE) { tfFill(LIVE.settings); rvFill(LIVE.settings); } };
+/* ---------- add-on modules ---------- */
+const MOD = {open: {}, list: [], sec: {}};
+async function loadModules() {
+  try { MOD.list = await api('/api/modules'); } catch (e) { return; }
+  renderModules();
+}
+/* list fields (e.g. solar arrays): one block per row, the text field as its title, the rest in aligned columns */
+const capWord = o => String(o).charAt(0).toUpperCase() + String(o).slice(1);
+function listInput(x, val) {
+  if (x.type === 'select') return `<select data-k="${esc(x.key)}">${x.options.map(o => `<option value="${esc(o)}" ${o === val ? 'selected' : ''}>${esc(capWord(o))}</option>`).join('')}</select>`;
+  const t = x.type === 'number' ? 'number' : 'text';
+  return `<input type="${t}" data-k="${esc(x.key)}" value="${esc(val ?? '')}"${x.min != null ? ` min="${x.min}"` : ''}${x.max != null ? ` max="${x.max}"` : ''}${t === 'number' ? ' step="any" inputmode="decimal"' : ''}>`;
+}
+function listRow(f, r, n) {
+  const title = f.item.find(x => x.type === 'text'), cols = f.item.filter(x => x !== title);
+  return `<div class="fl-row">
+    ${title ? `<div class="fl-top"><span class="fl-n">${n}</span><input type="text" data-k="${esc(title.key)}" value="${esc(r[title.key] ?? '')}" placeholder="${esc(title.label)}" aria-label="${esc(title.label)}"><button type="button" class="fl-del" data-act="ldel" aria-label="Remove">Remove</button></div>` : ''}
+    <div class="fl-cols" style="grid-template-columns:repeat(${cols.length},minmax(0,1fr))">${cols.map(x => `<label><span>${esc(x.label)}${x.unit ? ` <span class="fu">(${esc(x.unit)})</span>` : ''}</span>${listInput(x, r[x.key] ?? x.default)}</label>`).join('')}</div>
+  </div>`;
+}
+function listField(f, v, id) {
+  const rows = Array.isArray(v) && v.length ? v : f.default || [];
+  return `<div class="flist" id="${id}" data-min="${f.min || 0}" data-max="${f.max || 20}">
+    <div class="fl-head">${esc(f.label)}</div>${f.hint ? `<span class="fh">${esc(f.hint)}</span>` : ''}
+    <div class="fl-rows">${rows.map((r, i) => listRow(f, r, i + 1)).join('').replaceAll('class="fl-del"', rows.length <= (f.min || 0) ? 'class="fl-del" hidden' : 'class="fl-del"')}</div>
+    <button type="button" class="btn sm fl-add" data-act="ladd"${rows.length >= (f.max || 20) ? ' hidden' : ''}>+ ${esc(f.add || 'Add')}</button>
+  </div>`;
+}
+function listRenumber(box) {
+  box.querySelectorAll('.fl-row').forEach((r, i) => { const n = r.querySelector('.fl-n'); if (n) n.textContent = i + 1; });
+  const k = box.querySelectorAll('.fl-row').length;
+  box.querySelector('.fl-add').hidden = k >= +box.dataset.max;
+  box.querySelectorAll('.fl-del').forEach(b => { b.hidden = k <= +box.dataset.min; });
+}
+/* add / remove a row in place (no re-render, so other edits stay); returns true if it handled the click */
+function listClick(b, mods) {
+  const act = b.dataset.act; if (act !== 'ladd' && act !== 'ldel') return false;
+  const box = b.closest('.flist');
+  if (act === 'ldel') b.closest('.fl-row').remove();
+  else {
+    const mid = b.closest('[data-mod]').dataset.mod, key = box.id.split('-').slice(2).join('-');
+    const f = mods.find(m => m.id === mid).settings.find(x => x.key === key);
+    const row = Object.fromEntries(f.item.map(x => [x.key, x.type === 'text' ? '' : x.default]));
+    box.querySelector('.fl-rows').insertAdjacentHTML('beforeend', listRow(f, row, 0));
+    const inp = box.querySelector('.fl-row:last-child input'); if (inp) inp.focus();
+  }
+  listRenumber(box);
+  return true;
+}
+function listValue(f, box) {
+  return [...box.querySelectorAll('.fl-row')].map(r => Object.fromEntries(f.item.map(x => {
+    const el = r.querySelector(`[data-k="${x.key}"]`); return [x.key, x.type === 'number' ? +el.value : el.value];
+  })));
+}
+function modField(m, f) {
+  const v = m.config[f.key], id = `mf-${m.id}-${f.key}`, unit = f.unit ? ` <span class="fu">${esc(f.unit)}</span>` : '';
+  const hint = f.hint ? `<span class="fh">${esc(f.hint)}</span>` : '';
+  if (f.type === 'bool') return `<label class="cb"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}><span>${esc(f.label)}${hint}</span></label>`;
+  if (f.type === 'list') return listField(f, v, id);
+  if (f.type === 'select') return `<label><span>${esc(f.label)}</span><select id="${id}">${f.options.map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(capWord(o))}</option>`).join('')}</select>${hint}</label>`;
+  const t = f.type === 'number' ? 'number' : f.type === 'time' ? 'time' : 'text';
+  return `<label${t === 'text' && f.hint && f.hint.length > 40 ? ' class="wide"' : ''}><span>${esc(f.label)}${unit}</span><input type="${t}" id="${id}" value="${esc(v ?? '')}"${f.min != null ? ` min="${f.min}"` : ''}${f.max != null ? ` max="${f.max}"` : ''}${t === 'number' ? ' step="any"' : ''}>${hint}</label>`;
+}
+/* settings -> sections at each heading; the first tick box of a section is its on/off; "advanced" fields fold away */
+function modSections(m) {
+  const out = [];
+  for (const f of m.settings) {
+    if (!f.key) { out.push({label: f.label, fields: [], adv: []}); continue; }
+    if (!out.length) out.push({label: 'Settings', fields: [], adv: []});
+    out[out.length - 1][f.advanced ? 'adv' : 'fields'].push(f);
+  }
+  return out;
+}
+function modForm(m) {
+  return modSections(m).map((s, i) => {
+    const sw = s.fields[0] && s.fields[0].type === 'bool' && i > 0 ? s.fields[0] : null;
+    const tag = sw ? (m.config[sw.key] ? '<span class="mon">On</span>' : '<span class="moff">Off</span>') : '';
+    const key = m.id + ':' + i;
+    return `<details class="msec" data-sec="${esc(key)}"${MOD.sec[key] ? ' open' : ''}><summary><span>${esc(s.label)}</span>${tag}</summary>
+      <div class="form">${s.fields.map(f => modField(m, f)).join('')}</div>
+      ${s.adv.length ? `<details class="madv"><summary>More options</summary><div class="form">${s.adv.map(f => modField(m, f)).join('')}</div></details>` : ''}
+    </details>`;
+  }).join('');
+}
+function renderModules() {
+  if (!MOD.list.length) { set('mod-list', '<div class="sub" style="margin-top:10px">No add-ons installed. Add-on files go in <b>modules_local/</b>.</div>'); return; }
+  set('mod-list', MOD.list.map(m => {
+    const st = m.error ? `<span class="orange">${esc(m.error)}</span>` : m.status && m.status.text ? esc(m.status.text) + (m.status.temps && m.status.temps.length ? `<br><span class="sub">${m.status.temps.map(esc).join(' · ')}</span>` : '') : (m.enabled ? 'Starting' : 'Off');
+    const open = MOD.open[m.id];
+    return `<div class="mod" data-mod="${esc(m.id)}">
+      <div class="mhead"><div><div class="mname">${esc(m.name)}</div><div class="sub">${esc(m.description)}</div>
+        ${m.permissions.includes('inverter') ? '<span class="perm">Can control the battery</span>' : ''}
+        <div class="mst">${st}</div></div>
+        <button class="switch ${m.enabled ? 'on' : ''}" data-act="toggle" aria-label="${esc(m.name)} on/off"><span></span></button></div>
+      <div class="mbtns">${Object.entries(m.actions || {}).map(([k, l]) => `<button class="btn sm" data-act="a:${esc(k)}"${m.enabled ? '' : ' disabled'}>${esc(l)}</button>`).join('')}
+        <button class="btn sm" data-act="settings">${open ? 'Close settings' : 'Settings'}</button></div>
+      ${open ? `<div class="mform">${modForm(m)}</div>
+        <div class="mbtns"><button class="btn sm blue" data-act="save">Save settings</button><span class="sub" id="mm-${esc(m.id)}"></span></div>` : ''}
+    </div>`;
+  }).join(''));
+}
+$('mod-list').addEventListener('toggle', e => { const d = e.target.closest && e.target.closest('details.msec'); if (d && e.target === d) MOD.sec[d.dataset.sec] = d.open; }, true);
+$('mod-list').onclick = async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  if (listClick(b, MOD.list)) return;
+  const box = b.closest('[data-mod]'), id = box.dataset.mod, m = MOD.list.find(x => x.id === id), act = b.dataset.act;
+  try {
+    if (act === 'settings') { MOD.open[id] = !MOD.open[id]; renderModules(); return; }
+    if (act === 'toggle') {
+      if (!m.enabled && m.permissions.includes('inverter') && !confirm(`${m.name} can control the battery.
+
+Manual modes and the safety rules take priority over it. Turn it on?`)) return;
+      MOD.list = await api('/api/modules/' + id, {enabled: !m.enabled});
+    } else if (act === 'save') {
+      const cfg = {};
+      for (const f of m.settings) { if (!f.key) continue; const el = $(`mf-${id}-${f.key}`); if (!el) continue; cfg[f.key] = f.type === 'bool' ? el.checked : f.type === 'list' ? listValue(f, el) : el.value; }
+      MOD.list = await api('/api/modules/' + id, {config: cfg});
+      MOD.open[id] = false;
+    } else if (act.startsWith('a:')) {
+      b.disabled = true; MOD.list = await api('/api/modules/' + id, {action: act.slice(2)});
+      setTimeout(loadModules, 4000); setTimeout(loadModules, 15000);
+    }
+    renderModules();
+  } catch (err) { const s = $('mm-' + id); if (s) s.textContent = err.message; else alert(err.message); }
+};
+
+LOADERS.control = () => { K.formFilled = false; renderControl(); if (LIVE) rvFill(LIVE.settings); };
+LOADERS.settings = () => { loadModules(); $('iv-box').load(); loadRemote(true); loadSystem(); if (LIVE) tfFill(LIVE.settings); };
 
 /* ---------------- LOG ---------------- */
 const L = {filter: 'All', limit: 200};
@@ -807,19 +929,20 @@ async function loadNightLog() {
   const {nights, summary: m} = OL.data, n = m.running_n;
   set('ol-hours', `(${hhmm12(m.from)}–${hhmm12(m.until)})`);
   set('ol-last', m.last ? kwh(m.last.load) : '–');
-  set('ol-runl', `${n}-night avg`);
+  set('ol-runl', `${n}-night average`);
   set('ol-run', m.running != null ? kwh(m.running) : '–');
-  set('ol-avgl', `${m.count}-night avg`);
+  set('ol-avgl', `${m.count}-night average`);
   set('ol-avg', m.avg != null ? kwh(m.avg) : '–');
-  set('ol-range', m.count ? `Low ${kwh(m.min.load)} (${nightName(m.min.night)}) · High ${kwh(m.max.load)} (${nightName(m.max.night)}) · ${kwh(m.imp)} bought from grid overnight`
+  set('ol-range', m.count ? `Low ${kwh(m.min.load)} (${nightName(m.min.night)}) · High ${kwh(m.max.load)} (${nightName(m.max.night)}) · ${kwh(m.imp)} imported overnight`
     : 'No full nights logged yet.');
   const old = nights.slice().reverse();   // oldest first for the chart
   draw('c-overnight', 'bar', old.map(r => nightName(r.night).replace(/^\w+ /, '')), [
-    {...line(`${n}-night avg`, old.map(r => r.avg), COL.ink, false), type: 'line', borderWidth: 1.5, spanGaps: true, order: 0},
-    {...bar('House', old.map(r => r.complete || r.running ? r.load : null), COL.load), order: 1},
+    {...line(`${n}-night average`, old.map(r => r.avg), COL.ink, false), type: 'line', borderWidth: 1.5, spanGaps: true, order: 0},
+    {...bar('Load', old.map(r => r.complete || r.running ? r.load : null), COL.load), order: 1},
   ], {...chartOpts((v, axis) => v == null ? '–' : (axis ? +v.toFixed(1) : v.toFixed(1)) + ' kWh', {xticks: 8}),
     onClick: (e, els) => { if (els.length) openNight(nights.length - 1 - els[0].index); }});
-  set('ol-table', '<tr><th>Night</th><th>House</th><th>Grid</th><th>Battery</th><th>Avg</th></tr>' + nights.map((r, i) => {
+  set('ol-table', '<tr><th>Night</th><th>Load</th><th>Import</th><th>SoC</th><th>Avg</th></tr>' + nights.map((r, i) => {
+    if (!(r.secs > 0) && !r.running) return '';   // no data that night
     const has = r.secs > 0, part = has && !r.complete ? ' <span class="hint">part</span>' : '';
     return `<tr data-i="${i}" class="${i === OL.sel ? 'on' : ''}"><td>${nightName(r.night)}${r.running ? ' <span class="hint">tonight</span>' : part}</td>
       <td>${has ? kwh(r.load) : '<span class="mute">–</span>'}</td><td class="${r.imp > 0.05 ? 'orange' : ''}">${has ? kwh(r.imp) : ''}</td>
@@ -838,13 +961,13 @@ async function openNight(i, quiet) {
   set('ol-dlabel', `${nightName(r.night)} → ${hhmm12(OL.data.summary.until)}`);
   const vsAvg = r.avg != null && r.complete ? r.load - r.avg : null;
   set('ol-dkv', r.secs > 0 ? `
-    <div class="k">House used</div><div class="v">${kwh(r.load)}${vsAvg != null && r.avg_n > 1 ? ` <span class="hint">(${vsAvg >= 0 ? '+' : '−'}${Math.abs(vsAvg).toFixed(1)} vs avg)</span>` : ''}</div>
+    <div class="k">Load</div><div class="v">${kwh(r.load)}${vsAvg != null && r.avg_n > 1 ? ` <span class="hint">(${vsAvg >= 0 ? '+' : '−'}${Math.abs(vsAvg).toFixed(1)} vs average)</span>` : ''}</div>
     <div class="k">From battery</div><div class="v">${kwh(r.dis)}</div>
-    <div class="k">From grid</div><div class="v ${r.imp > 0.05 ? 'orange' : ''}">${kwh(r.imp)}</div>
-    <div class="k">Battery</div><div class="v">${r.soc_start != null ? `${socTxt(r.soc_start)} → ${socTxt(r.soc_end)}` : '–'}</div>
-    <div class="k">Peak house load</div><div class="v">${r.peak_w != null ? (r.peak_w / 1000).toFixed(2) + ' kW' : '–'}</div>
-    <div class="k">Running avg</div><div class="v">${r.avg != null ? `${kwh(r.avg)} <span class="hint">(${r.avg_n} nights)</span>` : '–'}</div>
-    <div class="k">Data</div><div class="v">${(r.secs / 3600).toFixed(1)} h of ${((r.end - r.start) / 3600).toFixed(0)} h${r.complete ? '' : r.running ? ' · in progress' : ' · incomplete, not in averages'}</div>`
+    <div class="k">From grid (import)</div><div class="v ${r.imp > 0.05 ? 'orange' : ''}">${kwh(r.imp)}</div>
+    <div class="k">SoC</div><div class="v">${r.soc_start != null ? `${socTxt(r.soc_start)} → ${socTxt(r.soc_end)}` : '–'}</div>
+    <div class="k">Peak load</div><div class="v">${r.peak_w != null ? (r.peak_w / 1000).toFixed(2) + ' kW' : '–'}</div>
+    <div class="k">Running average</div><div class="v">${r.avg != null ? `${kwh(r.avg)} <span class="hint">(${r.avg_n} nights)</span>` : '–'}</div>
+    <div class="k">Data</div><div class="v">${(r.secs / 3600).toFixed(1)} h of ${((r.end - r.start) / 3600).toFixed(0)} h${r.complete ? '' : r.running ? ' · in progress' : ' · incomplete, excluded from averages'}</div>`
     : '<div class="k">No data logged for this night.</div><div></div>');
   if (!quiet) $('ol-day').scrollIntoView({behavior: 'smooth', block: 'nearest'});
   let rows = [];
@@ -868,7 +991,7 @@ LOADERS.log = async () => {
     const d = new Date(x.start * 1000).toLocaleDateString('en-AU', {weekday: 'short', day: 'numeric', month: 'short'});
     const len = (x.end || Date.now() / 1000) - x.start;
     return `<div class="sess"><div><b>${d}</b> · ${tm(x.start)} → ${x.end ? tm(x.end) : 'now'}<div class="w">${esc(x.who)}: ${esc(x.why)} · stopped: ${esc(x.stop)}</div></div><div class="v">${dur(len)}</div></div>`;
-  }).join('') : '<div class="empty">No forced-discharge sessions yet.</div>');
+  }).join('') : '<div class="empty">No forced discharge sessions yet.</div>');
 
   const list = acts.filter(FILTERS[L.filter]);
   let html = '', day = null, open = false;
@@ -880,7 +1003,7 @@ LOADERS.log = async () => {
       <div class="w">${esc(a.why)}${a.detail ? ' · ' + esc(a.detail) : ''}</div></div></div>`;
   }
   if (open) html += '</div>';
-  set('l-list', html || '<div class="empty">Nothing here.</div>');
+  set('l-list', html || '<div class="empty">No entries.</div>');
   $('l-more').hidden = acts.length < L.limit;
 };
 
@@ -898,10 +1021,10 @@ function invWidget(el, onSaved) {
   const ok = r => {
     res.hidden = false; res.className = 'ivres';
     res.innerHTML = `<div class="ivok">✓ Connected</div><div class="pair">
-      <div class="tile"><div class="tl">Battery</div><div class="tv">${Math.round(r.soc)}%</div></div>
+      <div class="tile"><div class="tl">SoC</div><div class="tv">${Math.round(r.soc)}%</div></div>
       <div class="tile"><div class="tl">Solar</div><div class="tv">${kw(r.pv)}</div></div>
-      <div class="tile"><div class="tl">House</div><div class="tv">${kw(r.load)}</div></div>
-      <div class="tile"><div class="tl">Grid</div><div class="tv">${kw(Math.abs(r.grid))} ${r.grid > 50 ? 'out' : r.grid < -50 ? 'in' : ''}</div></div></div>`;
+      <div class="tile"><div class="tl">Load</div><div class="tv">${kw(r.load)}</div></div>
+      <div class="tile"><div class="tl">Grid</div><div class="tv">${kw(Math.abs(r.grid))} ${r.grid > 50 ? 'export' : r.grid < -50 ? 'import' : ''}</div></div></div>`;
   };
   const fail = e => { res.hidden = false; res.className = 'ivres bad'; res.textContent = e; };
   el.load = () => api('/api/inverter').then(d => {
@@ -911,21 +1034,21 @@ function invWidget(el, onSaved) {
   }).catch(() => {});
   el.load();
   $(p + '-find').onclick = async e => {
-    const b = e.currentTarget; b.disabled = true; b.textContent = 'Finding…';
-    found.hidden = false; found.innerHTML = '<span class="sub">Looking on your network…</span>';
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Scanning';
+    found.hidden = false; found.innerHTML = '<span class="sub">Scanning the local network for port 502</span>';
     try {
       const d = await api('/api/inverter/scan', {});
       found.innerHTML = d.found.length
         ? `<span class="sub">Found on ${esc(d.subnet)}:</span>` + d.found.map(h => `<button class="chip" data-h="${esc(h)}">${esc(h)}</button>`).join('')
-        : `<span class="sub">Nothing on ${esc(d.subnet)} answered on port 502. Check the WiNet-S is on your Wi-Fi, or look for it in your router's device list (it often shows as "espressif").</span>`;
+        : `<span class="sub">No device on ${esc(d.subnet)} answered on port 502. Check that the WiNet-S is on the network, or find it in the router's DHCP list (it often shows as "espressif").</span>`;
       if (d.found.length === 1 && !host.value) { host.value = d.found[0]; $(p + '-test').click(); }
     } catch (err) { found.innerHTML = `<span class="sub err">${esc(err.message)}</span>`; }
     b.disabled = false; b.textContent = 'Find';
   };
   found.onclick = e => { const h = e.target.dataset.h; if (h) { host.value = h; $(p + '-test').click(); } };
   $(p + '-test').onclick = async e => {
-    const b = e.currentTarget; b.disabled = true; b.textContent = 'Testing…';
-    res.hidden = false; res.className = 'ivres'; res.innerHTML = '<span class="sub">Talking to the inverter… (a wrong IP takes about 15 s)</span>';
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Testing';
+    res.hidden = false; res.className = 'ivres'; res.innerHTML = '<span class="sub">Reading the inverter. An incorrect IP address times out after about 15 s.</span>';
     try { const d = await api('/api/inverter/test', {host: host.value.trim()}); d.ok ? ok(d.reading) : fail(d.error); }
     catch (err) { fail(err.message); }
     b.disabled = false; b.textContent = 'Test';
@@ -964,77 +1087,77 @@ const num = id => +$(id).value;
 const OB_STEPS = [
   {btn: 'Start', html: () => `<img class="oblogo" src="/static/icon.svg" alt="">
     <h2 id="ob-h">Welcome to Sundown</h2>
-    <p>Sundown sells your battery into the evening peak, then keeps enough back to run the house overnight. It logs everything, so you can check it against your bill.</p>
-    <p>Setup takes about two minutes. Nothing changes on your inverter until you switch automatic control on yourself.</p>`},
+    <p>Sundown force-discharges the battery during the evening export window, down to a stop SoC that covers the overnight load. Every reading and command is logged, so the results can be checked against the bill.</p>
+    <p>Setup takes about two minutes. The inverter is not changed until automatic control is turned on.</p>`},
 
   {html: () => `<h2 id="ob-h">Connect your inverter</h2>
-    <p>Sundown talks to the Sungrow WiNet-S dongle over your Wi-Fi. Press <b>Find</b> to search your network, or type its IP address.</p>
+    <p>Sundown reads and controls the inverter through the Sungrow WiNet-S dongle (Modbus TCP, port 502). Press <b>Find</b> to scan the local network, or enter the IP address.</p>
     <div id="ob-iv"></div>
-    <div class="note">Using Amber SmartShift or another battery service? Turn its battery control off first, or the two will fight.</div>`,
+    <div class="note">If Amber SmartShift or another service controls the battery, turn its battery control off first. Two controllers will override each other.</div>`,
    init: () => { invWidget($('ob-iv')); $('ob-iv-save').hidden = true; },
    save: async () => {
      const el = $('ob-iv'), h = el.hostValue();
-     if (!h) return 'Enter the inverter IP (or press Find). You can also skip setup and do it later.';
+     if (!h) return 'Enter the inverter IP address or press Find. Setup can also be skipped and finished later.';
      if (h !== el.dataset.saved) await el.save();
    }},
 
   {html: s => `<h2 id="ob-h">Your battery</h2>
-    <p>These keep the battery safe. You can change them later in Control.</p>
+    <p>These can be changed later in Control.</p>
     <div class="form">
-      <label>Battery size (kWh)<input type="number" step="0.1" id="ob-kwh" value="${s.battery_kwh}"></label>
-      <label>Max export power (W)<input type="number" step="100" id="ob-pw" value="${s.max_power}"></label>
-      <label>Lowest charge, floor (%)<input type="number" id="ob-floor" value="${s.floor_soc}"></label>
+      <label>Battery capacity (kWh)<input type="number" step="0.1" id="ob-kwh" value="${s.battery_kwh}"></label>
+      <label>Discharge power (W)<input type="number" step="100" id="ob-pw" value="${s.max_power}"></label>
+      <label>Min SoC (%)<input type="number" id="ob-floor" value="${s.floor_soc}"></label>
     </div>
-    <div class="note">Set the same minimum charge (battery discharge limit) in iSolarCloud. That's the hard safety floor that holds even if this app stops.</div>`,
+    <div class="note">Set the same min SoC (discharge limit) in iSolarCloud. The inverter enforces it even if this app stops.</div>`,
    save: async s => {
      const floor = num('ob-floor');
      await api('/api/settings', {battery_kwh: num('ob-kwh'), max_power: num('ob-pw'), floor_soc: floor, stop_soc: Math.max(s.stop_soc, floor)});
    }},
 
   {html: s => `<h2 id="ob-h">Your electricity plan</h2>
-    <p>Upload your retailer's Energy Fact Sheet, or paste the rates from their website. You check them before they're used.</p>
+    <p>Upload the retailer's Energy Fact Sheet, or paste the rates from their website. The values are shown for checking before they are saved.</p>
     <input type="file" id="ob-file" accept=".pdf,.txt,application/pdf,text/plain" aria-label="Fact sheet">
-    <textarea id="ob-text" rows="4" placeholder="or paste the plan's rates here"></textarea>
+    <textarea id="ob-text" rows="4" placeholder="Or paste the rates here"></textarea>
     <div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn sm blue" id="ob-read">Read</button></div>
     <div class="pv" id="ob-tf"><h4>Current tariffs${s.plan_name ? ' · ' + esc(s.plan_name) : ''}</h4>${tariffRows(s)}</div>`,
    init: () => {
      $('ob-read').onclick = async () => {
        const fd = new FormData(), f = $('ob-file').files[0], t = $('ob-text').value.trim();
        if (t) fd.append('text', t); else if (f) fd.append('file', f); else { $('ob-err').textContent = 'Choose a fact sheet or paste the rates first.'; return; }
-       $('ob-err').textContent = ''; $('ob-tf').innerHTML = '<span class="sub">Reading…</span>';
+       $('ob-err').textContent = ''; $('ob-tf').innerHTML = '<span class="sub">Reading</span>';
        try {
          const r = await fetch('/api/tariffs/parse', {method: 'POST', body: fd}), j = await r.json();
          if (!r.ok) throw new Error(j.error);
          OB.parsed = j; OB.applied = false;
          $('ob-tf').innerHTML = `<h4>Found${j.plan ? ' · ' + esc(j.plan) : ''}</h4>${tariffRows(j)}${j.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join('')}
-           <div class="sub" style="margin-top:10px">${j.overlap ? 'Fix the overlap before using these.' : 'Press Next to use these.'}</div>`;
+           <div class="sub" style="margin-top:10px">${j.overlap ? 'Fix the overlapping periods before using these rates.' : 'Press Next to save these rates.'}</div>`;
        } catch (e) { $('ob-tf').innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
      };
    },
    save: async () => {
      if (OB.parsed && !OB.applied) {
-       if (OB.parsed.overlap) return 'These periods overlap. Fix the text, or skip this step and set tariffs in Control.';
+       if (OB.parsed.overlap) return 'These periods overlap. Correct the text, or skip this step and set the tariffs in Settings.';
        await api('/api/settings', importBody(OB.parsed, true));
        OB.applied = true;
      }
    }},
 
-  {html: s => `<h2 id="ob-h">When to sell</h2>
-    <p>Sundown sells from the battery during your export window, down to a stop level. The house runs on what's left overnight.</p>
+  {html: s => `<h2 id="ob-h">Export window and reserve</h2>
+    <p>The battery is force-discharged during the export window, down to the stop SoC. The remaining charge supplies the overnight load.</p>
     <div class="form">
-      <label>Sell from<input type="time" id="ob-ws" value="${s.window_start}"></label>
-      <label>Until<input type="time" id="ob-we" value="${s.window_end}"></label>
+      <label>From<input type="time" id="ob-ws" value="${s.window_start}"></label>
+      <label>To<input type="time" id="ob-we" value="${s.window_end}"></label>
     </div>
-    <div class="lbl" style="margin-top:18px">How much to keep for overnight</div>
-    <label class="choice"><input type="radio" name="ob-rv" value="smart"${s.reserve_mode === 'smart' ? ' checked' : ''}><span><b>Learn it (recommended)</b>
-      <span>Logs your overnight use, then keeps your average plus a buffer. Until it has ${s.learn_nights} nights, it uses the stop level below.</span></span></label>
-    <label class="choice"><input type="radio" name="ob-rv" value="fixed"${s.reserve_mode !== 'smart' ? ' checked' : ''}><span><b>Fixed level</b>
-      <span>Always stop selling at the same battery level.</span></span></label>
+    <div class="lbl" style="margin-top:18px">Stop SoC</div>
+    <label class="choice"><input type="radio" name="ob-rv" value="smart"${s.reserve_mode === 'smart' ? ' checked' : ''}><span><b>Smart (recommended)</b>
+      <span>Logs the overnight load and sets the stop SoC to the average plus a buffer. Uses the fixed value below until ${s.learn_nights} nights are logged.</span></span></label>
+    <label class="choice"><input type="radio" name="ob-rv" value="fixed"${s.reserve_mode !== 'smart' ? ' checked' : ''}><span><b>Fixed</b>
+      <span>The same stop SoC every night.</span></span></label>
     <div class="form">
-      <label>Stop selling at (%)<input type="number" id="ob-stop" value="${s.stop_soc}"></label>
-      <label>Buffer on top (kWh)<input type="number" step="0.1" id="ob-buf" value="${s.reserve_buffer_kwh}"></label>
+      <label>Stop SoC (%)<input type="number" id="ob-stop" value="${s.stop_soc}"></label>
+      <label>Buffer (kWh)<input type="number" step="0.1" id="ob-buf" value="${s.reserve_buffer_kwh}"></label>
     </div>
-    <label class="check"><input type="checkbox" id="ob-lta"${s.learn_then_auto ? ' checked' : ''}><span>Switch automatic control on by itself once learning is done</span></label>`,
+    <label class="check"><input type="checkbox" id="ob-lta"${s.learn_then_auto ? ' checked' : ''}><span>Turn on automatic control once enough nights are logged</span></label>`,
    init: () => {
      const sync = () => { const smart = document.querySelector('input[name=ob-rv]:checked').value === 'smart';
        $('ob-buf').closest('label').hidden = !smart; $('ob-lta').closest('label').hidden = !smart; };
@@ -1048,27 +1171,27 @@ const OB_STEPS = [
      await api('/api/settings', body);
    }},
 
-  {html: s => `<h2 id="ob-h">Remote control <span class="hint">(optional)</span></h2>
-    <p>Check and control your battery from your phone when you're away. You sign in on the phone with your Google account.</p>
-    <div id="ob-ra"><span class="sub">Checking…</span></div>`,
+  {html: s => `<h2 id="ob-h">Remote access <span class="hint">(optional)</span></h2>
+    <p>Monitor and control the system from a phone. Sign-in uses a Google account.</p>
+    <div id="ob-ra"><span class="sub">Checking</span></div>`,
    init: async () => {
      let r; try { r = await api('/api/remote'); } catch (e) { return; }
      OB.ra = r;
      $('ob-ra').innerHTML = !r.project
-       ? `<div class="note">Remote needs a Firebase project, and this copy hasn't got one. You can set it up later: see "Remote access" in the README. Press Next to carry on.</div>`
+       ? `<div class="note">Remote access needs a Firebase project, and none is configured. See "Remote access" in the README to set one up later. Press Next to continue.</div>`
        : `<div class="form">
           <label>Your name<input id="ob-ra-name" maxlength="24" value="${esc(r.owner_name === 'Me' ? '' : r.owner_name)}" placeholder="e.g. Tim"></label>
           <label>Battery name<input id="ob-ra-site" maxlength="40" value="${esc(r.site_name)}"></label>
         </div>
         <div class="form" style="grid-template-columns:1fr"><label>Your Google email (full control)<input type="email" id="ob-ra-email" value="${esc(r.emails[0] || '')}" placeholder="you@gmail.com" autocomplete="email"></label></div>
-        <label class="check"><input type="checkbox" id="ob-ra-on"${r.enabled || !r.emails.length ? ' checked' : ''}><span>Turn remote control on</span></label>
-        <div class="note info">On your phone open <b>${esc(r.url)}</b> and sign in with that Google account. Add other people (full control or view only) later in Control → Remote access.</div>`;
+        <label class="check"><input type="checkbox" id="ob-ra-on"${r.enabled || !r.emails.length ? ' checked' : ''}><span>Turn on remote access</span></label>
+        <div class="note info">On the phone, open <b>${esc(r.url)}</b> and sign in with that Google account. Other people (full control or view only) can be added later in Settings → Remote access.</div>`;
    },
    save: async () => {
      const r = OB.ra; if (!r || !r.project) return;
      const email = $('ob-ra-email').value.trim().toLowerCase(), on = $('ob-ra-on').checked;
-     if (!email) { if (on) return 'Enter your Google email, or untick "Turn remote control on" to skip.'; return; }
-     if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return "That isn't an email address.";
+     if (!email) { if (on) return 'Enter a Google email, or untick "Turn on remote access" to skip.'; return; }
+     if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return 'Enter a valid email address.';
      const emails = [email, ...r.emails.filter(e => e !== email)];
      const body = {emails, enabled: on, site_name: $('ob-ra-site').value};
      if ($('ob-ra-name').value.trim()) body.owner_name = $('ob-ra-name').value.trim();
@@ -1078,19 +1201,19 @@ const OB_STEPS = [
   {btn: 'Finish', html: s => {
      const best = bestSell(s);
      return `<img class="oblogo" src="/static/icon.svg" alt="">
-    <h2 id="ob-h">You're set up</h2>
+    <h2 id="ob-h">Setup complete</h2>
     <div class="obsum">
       <div class="k">Inverter</div><div class="v">${LIVE && LIVE.inverter ? esc(LIVE.inverter) : '<span class="orange">not set</span>'}</div>
-      <div class="k">Battery</div><div class="v">${s.battery_kwh} kWh · floor ${s.floor_soc}%</div>
-      <div class="k">Selling</div><div class="v">${winLabel(s)} · up to ${+(s.max_power / 1000).toFixed(1)} kW</div>
-      <div class="k">Best sell rate</div><div class="v">${best ? cents(best.rate) + ' · ' + periodTxt(best) : cents(s.export_default)}</div>
-      <div class="k">Overnight</div><div class="v">${s.reserve_mode === 'smart' ? `learn, + ${s.reserve_buffer_kwh} kWh buffer` : `stop at ${s.stop_soc}%`}</div>
-      <div class="k">Remote</div><div class="v">${OB.ra && OB.ra.enabled ? 'on · ' + esc(OB.ra.emails[0] || '') : 'off'}</div>
+      <div class="k">Battery</div><div class="v">${s.battery_kwh} kWh · min SoC ${s.floor_soc}%</div>
+      <div class="k">Export window</div><div class="v">${winLabel(s)} · ${+(s.max_power / 1000).toFixed(1)} kW</div>
+      <div class="k">Best feed-in rate</div><div class="v">${best ? cents(best.rate) + ' · ' + periodTxt(best) : cents(s.export_default)}</div>
+      <div class="k">Stop SoC</div><div class="v">${s.reserve_mode === 'smart' ? `smart, + ${s.reserve_buffer_kwh} kWh buffer` : `fixed, ${s.stop_soc}%`}</div>
+      <div class="k">Remote access</div><div class="v">${OB.ra && OB.ra.enabled ? 'on · ' + esc(OB.ra.emails[0] || '') : 'off'}</div>
     </div>
     <div class="note info">Automatic control is <b>${s.control_enabled ? 'on' : 'off'}</b>.${s.control_enabled ? '' : s.learn_then_auto
-      ? ` Sundown is logging and learning. It will switch on by itself after ${s.learn_nights} nights.`
-      : ' Sundown is only logging. Switch it on in Control when you\u2019re ready.'}</div>
-    <label class="check"><input type="checkbox" id="ob-tour" checked><span>Show me around (quick tour)</span></label>`;
+      ? ` Sundown is logging. Control turns on after ${s.learn_nights} nights are logged.`
+      : ' Sundown is logging only. Turn on control in the Control tab when ready.'}</div>
+    <label class="check"><input type="checkbox" id="ob-tour" checked><span>Show the quick tour</span></label>`;
    },
    save: async () => { await obFinish($('ob-tour').checked); return 'closed'; }},
 ];
@@ -1128,17 +1251,18 @@ async function obFinish(tour) {
   try { await api('/api/settings', {setup_done: true}); } catch (e) { /* still close */ }
   obClose();
   await tickLive();
-  if (TAB === 'control') LOADERS.control();
+  if (TAB === 'control' || TAB === 'settings') LOADERS[TAB]();
   if (tour) tourStart();
 }
 
 /* ---------------- quick tour ---------------- */
 const TOUR = [
-  ['home', 'Home', 'Live solar, house, grid and battery. Your net for today (export earnings minus grid buys and the daily supply charge), and tonight\u2019s export, with a slider to keep extra in the battery for a hungry night.'],
-  ['energy', 'Energy', 'Energy in kWh or dollars by day, week, month or year, with your grid bill worked out from your tariffs.'],
-  ['earnings', 'Earnings', 'What each evening\u2019s export window earned, night by night.'],
-  ['control', 'Control', 'Switch automatic control on or off, run a manual mode for a set time, and change settings, tariffs and remote access. The red button always puts the battery back to normal self-use.'],
-  ['log', 'Log', 'Every command: who did it, when and why. Plus each export session from start to finish.'],
+  ['home', 'Home', 'Live solar, load, grid and battery. Net for today (export earnings minus import and the supply charge), tonight’s export window, and a slider to hold extra reserve for tonight only.'],
+  ['energy', 'Energy', 'Energy in kWh or dollars by day, week, month or year, with the grid bill calculated from the tariffs.'],
+  ['earnings', 'Earnings', 'Export window earnings, night by night.'],
+  ['control', 'Control', 'Automatic control on or off, timed manual modes, and the export window and stop SoC settings. The red button turns control off and returns the inverter to self-consumption.'],
+  ['settings', 'Settings', 'Inverter connection, tariffs, remote access, add-ons, updates and appearance.'],
+  ['log', 'Log', 'Every command with who issued it, when and why, plus each forced discharge session.'],
 ];
 let TI = 0;
 function tourStart() { TI = 0; $('tour').hidden = false; tourRender(); }
@@ -1176,7 +1300,7 @@ setInterval(() => {
   if (TAB === 'energy' && E.offset === 0 && E.period !== 'Custom') LOADERS.energy();
   if (TAB === 'earnings' && N.offset === 0 && N.period !== 'Custom') LOADERS.earnings();
   if (TAB === 'log') LOADERS.log();
-  if (TAB === 'control') { loadSystem(); loadRemote(false); }
+  if (TAB === 'settings') { loadSystem(); loadRemote(false); }
 }, 60000);
 // charts measure their labels on first draw; redraw once the Inter font has loaded so nothing gets clipped
 document.fonts && document.fonts.ready.then(() => Object.values(CHARTS).forEach(c => c.resize()));

@@ -19,6 +19,7 @@ function totalsFromSeries(sr) {
   const t = {pv: 0, load: 0, exp: 0, imp: 0};
   sr.t.forEach((_, i) => {
     const h = 300 / 3.6e6;
+    if (sr.pv[i] == null) return;
     t.pv += Math.max(sr.pv[i], 0) * h; t.load += Math.max(sr.load[i], 0) * h;
     t.exp += Math.max(sr.grid[i], 0) * h; t.imp += Math.max(-sr.grid[i], 0) * h;
   });
@@ -30,12 +31,12 @@ function tiles(t, usd) {
   const su = t.pv > 0 ? Math.max(0, Math.min(1, (t.pv - t.exp) / t.pv)) : null;
   const meter = (v, txt) => `<div class="meter"><div><span style="width:${v == null ? 0 : Math.round(v * 100)}%"></span></div><b>${v == null ? '–' : Math.round(v * 100) + '%'}</b></div><div class="ts">${txt}</div>`;
   set('u-tiles', `
-    <div class="tile tgreen"><div class="tl">Solar made</div><div class="tv">${kwh(t.pv)}</div>${t.days > 1 ? `<div class="ts">avg ${(t.pv / t.days).toFixed(1)} a day</div>` : ''}</div>
-    <div class="tile"><div class="tl">House used</div><div class="tv">${kwh(t.load)}</div>${t.days > 1 ? `<div class="ts">avg ${(t.load / t.days).toFixed(1)} a day</div>` : ''}</div>
-    <div class="tile tblue"><div class="tl">Exported</div><div class="tv">${kwh(t.exp)}</div>${usd ? `<div class="ts">${money(t.exp_usd, false)} earned</div>` : ''}</div>
-    <div class="tile torange"><div class="tl">Imported</div><div class="tv">${kwh(t.imp)}</div>${usd ? `<div class="ts">${money(t.imp_usd, false)} bought</div>` : ''}</div>
-    <div class="plain"><div class="tl">Self-sufficiency</div>${meter(ss, 'of the house ran on your own power')}</div>
-    <div class="plain"><div class="tl">Self-use of solar</div>${meter(su, 'of solar used at home, rest sold')}</div>`);
+    <div class="tile tgreen"><div class="tl">Solar generated</div><div class="tv">${kwh(t.pv)}</div>${t.days > 1 ? `<div class="ts">avg ${(t.pv / t.days).toFixed(1)} a day</div>` : ''}</div>
+    <div class="tile"><div class="tl">Load</div><div class="tv">${kwh(t.load)}</div>${t.days > 1 ? `<div class="ts">avg ${(t.load / t.days).toFixed(1)} a day</div>` : ''}</div>
+    <div class="tile tblue"><div class="tl">Exported</div><div class="tv">${kwh(t.exp)}</div>${usd ? `<div class="ts">${money(t.exp_usd, false)} earnings</div>` : ''}</div>
+    <div class="tile torange"><div class="tl">Imported</div><div class="tv">${kwh(t.imp)}</div>${usd ? `<div class="ts">${money(t.imp_usd, false)} cost</div>` : ''}</div>
+    <div class="plain"><div class="tl">Self-sufficiency</div>${meter(ss, 'of load supplied by solar and battery')}</div>
+    <div class="plain"><div class="tl">Self-consumption</div>${meter(su, 'of solar used on site, the rest exported')}</div>`);
 }
 
 export function renderUsage() {
@@ -55,24 +56,26 @@ export function renderUsage() {
       sr = app.DAYS[date];
       if (!sr) { app.request && app.request(date); }
     }
-    if (!sr || !sr.t) { set('u-daynote', 'Getting this day from the hub…'); draw('c-uday', 'line', [], [], opts(kwFmt)); draw('c-usoc', 'line', [], [], opts(v => v + '%')); tiles({pv: 0, load: 0, exp: 0, imp: 0}); return; }
+    if (!sr || !sr.t) { set('u-daynote', 'Loading this day from the hub.'); draw('c-uday', 'line', [], [], opts(kwFmt)); draw('c-usoc', 'line', [], [], opts(v => v + '%')); tiles({pv: 0, load: 0, exp: 0, imp: 0}); return; }
     set('u-daynote', sr.t.length ? '' : 'No data logged that day.');
     const lab = sr.t.map(tm);
     draw('c-uday', 'line', lab, [
-      line('Solar', sr.pv.map(v => v / 1000), c.pv),
-      line('House', sr.load.map(v => v / 1000), c.load),
-      line('Export', sr.grid.map(v => Math.max(v, 0) / 1000), c.exp, {fill: true}),
-      line('Import', sr.grid.map(v => -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
+      line('Solar', sr.pv.map(v => v == null ? null : v / 1000), c.pv),
+      line('Load', sr.load.map(v => v == null ? null : v / 1000), c.load),
+      line('Export', sr.grid.map(v => v == null ? null : Math.max(v, 0) / 1000), c.exp, {fill: true}),
+      line('Import', sr.grid.map(v => v == null ? null : -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
     ], opts(kwFmt, {ticks: hourTicks(sr.t)}));
-    draw('c-usoc', 'line', lab, [line('Battery', sr.soc, c.ink, {fmt: v => socTxt(v)})], opts(v => Math.round(v) + '%', {ymin: 0, ymax: 100, legend: false, ticks: hourTicks(sr.t)}));
+    draw('c-usoc', 'line', lab, [line('SoC', sr.soc, c.ink, {fmt: v => socTxt(v)})], opts(v => Math.round(v) + '%', {ymin: 0, ymax: 100, legend: false, ticks: hourTicks(sr.t)}));
     const h = historyMap()[date];
     const t = totalsFromSeries(sr);
-    tiles(h ? {...t, ...h, days: 1} : {...t, days: 1}, !!h);
+    // today: the live running totals from the hub (the history doc is only refreshed every 30 min)
+    const live = date === R.today && app.S && app.S.today ? app.S.today : null;
+    tiles(live ? {...t, ...(h || {}), ...live, days: 1} : h ? {...t, ...h, days: 1} : {...t, days: 1}, !!(h || live));
     return;
   }
   $('u-daycard').hidden = true; $('u-barcards').hidden = false;
   const H = historyMap();
-  if (!app.D.history) { set('u-barnote', 'Getting your history from the hub…'); return; }
+  if (!app.D.history) { set('u-barnote', 'Loading history from the hub.'); return; }
   set('u-barnote', '');
   let buckets;
   if (U.period === 'Year') {
@@ -90,7 +93,7 @@ export function renderUsage() {
   buckets.forEach(b => { for (const f in tot) if (f !== 'days') tot[f] += b[f] || 0; tot.days += b.n; });
   tiles(tot, true);
   const lab = buckets.map(b => b.label), v = f => buckets.map(b => b.n ? +(b[f] || 0).toFixed(2) : null);
-  draw('c-ush', 'bar', lab, [bar('Solar made', v('pv'), c.pv), bar('House used', v('load'), c.load)], opts(kwhFmt, {xticks: U.period === 'Month' ? 8 : 12}));
+  draw('c-ush', 'bar', lab, [bar('Solar generated', v('pv'), c.pv), bar('Load', v('load'), c.load)], opts(kwhFmt, {xticks: U.period === 'Month' ? 8 : 12}));
   draw('c-ugrid', 'bar', lab, [bar('Exported ↑', v('exp'), c.exp, {stack: 'g'}), bar('Imported ↓', buckets.map(b => b.n ? -(b.imp || 0) : null), c.imp, {stack: 'g'})],
     opts(kwhFmt, {stacked: true, xticks: U.period === 'Month' ? 8 : 12}));
   set('u-span', U.period === 'Year' ? 'kWh a month' : 'kWh a day');
@@ -99,17 +102,17 @@ export function renderUsage() {
 /* ---------- overnight draw (from log/main) ---------- */
 export function renderNights() {
   const d = app.LOG;
-  if (!d) { set('ol-range', 'Getting the overnight log from the hub…'); return; }
+  if (!d) { set('ol-range', 'Loading the overnight log from the hub.'); return; }
   const nights = d.nights || [], m = d.summary || {}, n = m.running_n, c = COL();
   set('ol-hours', m.from ? `${hhmm12(m.from)}–${hhmm12(m.until)}` : '');
   set('ol-last', m.last ? kwh(m.last.load) : '–');
-  set('ol-runl', `${n}-night avg`); set('ol-run', m.running != null ? kwh(m.running) : '–');
-  set('ol-avgl', `${m.count}-night avg`); set('ol-avg', m.avg != null ? kwh(m.avg) : '–');
-  set('ol-range', m.count ? `Low ${kwh(m.min.load)} (${dayName(m.min.night)}) · High ${kwh(m.max.load)} (${dayName(m.max.night)}) · ${kwh(m.imp)} from grid overnight` : 'No full nights logged yet.');
+  set('ol-runl', `${n}-night average`); set('ol-run', m.running != null ? kwh(m.running) : '–');
+  set('ol-avgl', `${m.count}-night average`); set('ol-avg', m.avg != null ? kwh(m.avg) : '–');
+  set('ol-range', m.count ? `Low ${kwh(m.min.load)} (${dayName(m.min.night)}) · High ${kwh(m.max.load)} (${dayName(m.max.night)}) · ${kwh(m.imp)} imported overnight` : 'No complete nights logged yet.');
   const old = nights.slice().reverse();
   draw('c-overnight', 'bar', old.map(r => dayName(r.night, {day: 'numeric', month: 'short'})), [
-    {...line(`${n}-night running avg`, old.map(r => r.avg), c.ink, {span: true, order: 0}), type: 'line'},
-    bar('House each night', old.map((r, i) => r.complete || r.running ? r.load : null), c.loadSoft, {order: 1}),
+    {...line(`${n}-night running average`, old.map(r => r.avg), c.ink, {span: true, order: 0}), type: 'line'},
+    bar('Load per night', old.map((r, i) => r.complete || r.running ? r.load : null), c.loadSoft, {order: 1}),
   ], opts(kwhFmt, {xticks: 4, onClick: (e, els) => { if (els.length) openNight(nights.length - 1 - els[0].index); }}));
   renderNightRows();
   if (OL.sel != null) openNight(OL.sel, true);
@@ -135,18 +138,18 @@ function openNight(i, quiet) {
   set('ol-dlabel', `${dayName(r.night)} → ${hhmm12(app.LOG.summary.until)}`);
   const vs = r.avg != null && r.complete && r.avg_n > 1 ? r.load - r.avg : null;
   set('ol-dkv', r.secs > 0 ? `
-    <div class="k">House used</div><div class="v">${kwh(r.load)}${vs != null ? ` <span class="hint">(${vs >= 0 ? '+' : '−'}${Math.abs(vs).toFixed(1)} vs avg)</span>` : ''}</div>
+    <div class="k">Load</div><div class="v">${kwh(r.load)}${vs != null ? ` <span class="hint">(${vs >= 0 ? '+' : '−'}${Math.abs(vs).toFixed(1)} vs average)</span>` : ''}</div>
     <div class="k">From battery</div><div class="v">${kwh(r.dis)}</div>
-    <div class="k">From grid</div><div class="v ${r.imp > 0.05 ? 'orange' : ''}">${kwh(r.imp)}</div>
-    <div class="k">Battery</div><div class="v">${r.soc_start != null ? `${Math.round(r.soc_start)}% → ${Math.round(r.soc_end)}%` : '–'}</div>
+    <div class="k">From grid (import)</div><div class="v ${r.imp > 0.05 ? 'orange' : ''}">${kwh(r.imp)}</div>
+    <div class="k">SoC</div><div class="v">${r.soc_start != null ? `${Math.round(r.soc_start)}% → ${Math.round(r.soc_end)}%` : '–'}</div>
     <div class="k">Peak load</div><div class="v">${r.peak_w != null ? (r.peak_w / 1000).toFixed(2) + ' kW' : '–'}</div>
-    <div class="k">Data</div><div class="v">${(r.secs / 3600).toFixed(1)} h of ${((r.end - r.start) / 3600).toFixed(0)} h${r.complete ? '' : r.running ? ' · in progress' : ' · not in averages'}</div>`
+    <div class="k">Data</div><div class="v">${(r.secs / 3600).toFixed(1)} h of ${((r.end - r.start) / 3600).toFixed(0)} h${r.complete ? '' : r.running ? ' · in progress' : ' · excluded from averages'}</div>`
     : '<div class="k">No data logged for this night.</div><div></div>');
   const sr = r.series || {t: [], load: [], grid: [], pv: []};
   draw('c-night', 'line', sr.t.map(tm), [
-    line('House', sr.load.map(v => v / 1000), c.load),
-    line('Export', sr.grid.map(v => Math.max(v, 0) / 1000), c.exp, {fill: true}),
-    line('Import', sr.grid.map(v => -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
+    line('Load', sr.load.map(v => v == null ? null : v / 1000), c.load),
+    line('Export', sr.grid.map(v => v == null ? null : Math.max(v, 0) / 1000), c.exp, {fill: true}),
+    line('Import', sr.grid.map(v => v == null ? null : -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
   ], opts(kwFmt, {ticks: hourTicks(sr.t)}));
   if (!quiet) $('ol-day').scrollIntoView({behavior: 'smooth', block: 'nearest'});
 }

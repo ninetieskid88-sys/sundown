@@ -22,11 +22,13 @@ class Controller:
         self.latest = None        # last good reading
         self.error = None         # last read/write error text
         self.target = None        # current target state
+        self.module_req = None    # battery mode asked for by an add-on module (modules.py), lapses by itself
         self.confirmed = True     # inverter confirmed current target
         self.pending_self = None  # (who, why): must reach self-consumption even if control is off
         self.read_fails = 0
         self.write_fails = 0
         self.last_log = 0
+        self.last_totals = 0      # when the inverter's energy counters were last stored (every minute + at midnight)
         self.acc = {"pv": 0, "load": 0, "grid": 0, "bat": 0, "n": 0}
         self.started = time.time()
         self.reserve = None       # stats.overnight() result, refreshed every 10 min
@@ -94,7 +96,7 @@ class Controller:
         try:
             r = self.inv.read()
             self.latest = r
-            detail = f"mode {r['mode']} SoC {r['soc']}%"
+            detail = f"inverter mode {r['mode']}, battery {r['soc']}%"
         except ModbusError as e:
             r, detail = None, f"read failed: {e}"
         self.db.add_action("Auto", "app start", f"control {'ON' if s['control_enabled'] else 'OFF'}", True, detail)
@@ -119,6 +121,17 @@ class Controller:
                 self.request_self("Auto", f"watchdog: {e}")
             time.sleep(self.poll)
 
+    def store_totals(self, now):
+        """Store the inverter's own energy counters every minute, and on the first poll of each day."""
+        last = self.last_totals
+        if time.time() - last < 60 and datetime.fromtimestamp(last).date() == now.date():
+            return
+        try:
+            self.db.add_totals(self.inv.read_totals())
+            self.last_totals = time.time()
+        except ModbusError:
+            pass  # try again next poll; never trips the watchdog
+
     def decide(self, r, s, now):
         """Returns (target, who, why)."""
         ov = s["override"]
@@ -129,14 +142,26 @@ class Controller:
         discharging = self.target is not None and self.target[0] == "discharge"
         room = soc > stop + (0 if discharging else 1)  # 1% hysteresis so it doesn't flap at the stop SoC
 
+        mr = self.module_req
+        if mode == "auto" and mr and mr["until"] > now.timestamp():
+            # an add-on module asked for a mode: it replaces the schedule (a manual override still wins)
+            mode, who, why_m = mr["mode"], mr["who"], mr["why"]
+            P = min(P, int(mr["power"])) if mr.get("power") else P
+            if mode == "sell":
+                return (("discharge", P), who, why_m) if room else (("self",), who, f"{why_m}: at stop SoC {stop}%")
+            if mode == "charge":
+                return (("charge", P), who, why_m) if soc < 100 else (("self",), who, f"{why_m}: battery full")
+            if mode == "hold":
+                return ("stop",), who, why_m
+            return ("self",), who, why_m
         if mode == "auto":
             if in_window(now, s):
                 if room:
                     return ("discharge", P), who, "export window"
                 return ("self",), who, f"reached stop SoC {stop}%"
-            return ("self",), who, "outside export window"
+            return ("self",), who, "outside the export window"
         if mode == "sell":
-            return (("discharge", P), who, "manual sell") if room else (("self",), who, f"sell: at stop SoC {stop}%")
+            return (("discharge", P), who, "manual discharge") if room else (("self",), who, f"manual discharge: at stop SoC {stop}%")
         if mode == "charge":
             return (("charge", P), who, "manual charge") if soc < 100 else (("self",), who, "charge: battery full")
         if mode == "hold":
@@ -169,6 +194,7 @@ class Controller:
                     pass
             return
         self.latest = r
+        self.store_totals(now)
         self.refresh_reserve(s)
 
         # learning finished -> switch auto control on (only if asked to)
@@ -176,7 +202,7 @@ class Controller:
             o = self.reserve
             self.db.set_settings({"control_enabled": True, "learn_then_auto": False, "reserve_mode": "smart"})
             self.db.add_action("Auto", "control ON", f"learning done: {o['count']} nights, avg {o['avg']:.1f} kWh "
-                               f"+ {s['reserve_buffer_kwh']:g} kWh buffer -> smart stop SoC {o['smart_stop']}%")
+                               f"+ {s['reserve_buffer_kwh']:g} kWh buffer -> stop SoC {o['smart_stop']}%")
             s = self.db.settings()
 
         # 2. expire manual override -> back to Auto

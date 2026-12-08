@@ -39,7 +39,7 @@ function ago(sec) {
 }
 function tickSeen() {
   const el = $('seen');
-  if (!app.S || !app.S.reading) { el.textContent = app.SITE ? 'Waiting for the hub…' : ''; return; }
+  if (!app.S || !app.S.reading) { el.textContent = app.SITE ? 'Waiting for the hub' : ''; return; }
   const on = online();
   el.className = 'seen' + (on ? '' : ' off');
   el.textContent = on ? `Hub updated ${ago(pcAge())} ago` : `Hub offline · last seen ${tm(app.S.pc_ts)} (${dur(pcAge())} ago)`;
@@ -91,7 +91,7 @@ let subs = [];
 function closeSubs() { subs.forEach(f => f()); subs = []; }
 function watch(path, onData) {
   subs.push(onSnapshot(doc(fs, ...path), snap => onData(snap.data() || null, snap), err => {
-    if (path.length === 2) set('seen', `<span class="orange">${esc(err.code === 'permission-denied' ? 'This Google account isn’t allowed on this battery.' : err.message)}</span>`);
+    if (path.length === 2) set('seen', `<span class="orange">${esc(err.code === 'permission-denied' ? 'This Google account does not have access to this battery.' : err.message)}</span>`);
     else console.warn(path.join('/'), err.code);   // data docs: rules not deployed yet, or nothing written yet
   }));
 }
@@ -130,13 +130,13 @@ app.request = date => {
 async function send(type, params, site = app.SITE) {
   const target = app.sites.find(x => x.id === site);
   const ok = site === app.SITE ? canControl() : !!(target && target.mine);
-  if (!ok) { toast('View only: this account can’t change anything', 'bad'); return; }
-  if (site === app.SITE && !online()) { toast('Hub is offline: command not sent', 'bad'); return; }
+  if (!ok) { toast('View only. This account cannot make changes.', 'bad'); return; }
+  if (site === app.SITE && !online()) { toast('Hub offline. Command not sent.', 'bad'); return; }
   if (site === app.SITE && type === 'override' && params.mode !== 'auto' && invStale(app.S)) { toast("The hub can't reach the inverter: command not sent", 'bad'); return; }
-  toast('Sending…');
+  toast('Sending');
   try {
     const ref = await addDoc(collection(fs, 'sites', site, 'commands'), {type, params, created: serverTimestamp(), status: 'new', by: app.user.email});
-    const timer = setTimeout(() => { toast('No answer from the hub. Is it online?', 'bad'); off(); }, 45000);
+    const timer = setTimeout(() => { toast('No response from the hub. Check that it is online.', 'bad'); off(); }, 45000);
     const off = onSnapshot(ref, s => {
       const d = s.data(); if (!d || d.status === 'new') return;
       clearTimeout(timer); off();
@@ -196,7 +196,7 @@ function renderSwitcher() {
   set('sb-name', esc(siteName(cur)));
   set('sb-list', app.sites.map(x => {
     const r = (x.data && x.data.reading) || {};
-    const sub = `${r.soc != null ? Math.round(r.soc) + '%' : '–'}${x.mine ? (String(x.data.target || '').startsWith('force discharge') ? ' · selling' : '') : ' · view only'}`;
+    const sub = `${r.soc != null ? Math.round(r.soc) + '%' : '–'}${x.mine ? (String(x.data.target || '').startsWith('force discharge') ? ' · exporting' : '') : ' · view only'}`;
     return `<button class="sbrow ${x.id === app.SITE ? 'on' : ''}" data-site="${esc(x.id)}"><span class="av ${x.mine ? 'ink' : 'blue'}">${esc(siteName(x).charAt(0) === 'M' && x.mine ? 'Me' : siteName(x).charAt(0))}</span>
       <span class="mt"><b>${esc(siteName(x))}</b><span>${sub}</span></span>${x.id === app.SITE ? '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"></path></svg>' : ''}</button>`;
   }).join('') + (app.mine ? '<button class="sbshare" data-goto="settings">Share with mates…</button>' : ''));
@@ -239,7 +239,7 @@ function render() {
   renderChrome();
   if (app.S && !app.S.reading && VIEW === 'now') {   // hub up, but no reading since it started
     $('n-status').className = 'status err'; set('n-statusText', online() ? 'No inverter data' : 'Hub offline'); set('n-until', '');
-    set('n-say', `<span class="orange"><b>The hub can't reach the inverter.</b></span>${app.S.error ? ' ' + esc(app.S.error) + '.' : ''} Check the hub's network.`);
+    set('n-say', `<span class="orange"><b>The hub can't reach the inverter.</b></span>${app.S.error ? ' ' + esc(app.S.error) + '.' : ''} Check the hub's network connection.`);
   }
   if (!app.S || !app.S.reading) return;
   if (VIEW === 'now') { renderNow(); renderMateNew(); renderUpdateNote(); if (!online()) { $('n-status').className = 'status err'; set('n-statusText', 'Hub offline'); } }

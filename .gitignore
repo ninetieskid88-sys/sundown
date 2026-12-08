@@ -17,3 +17,5 @@ remote/.firebase/
 remote/public/static/
 sundown-share.zip
 remote/public/version.json
+modules_local/
+module_data/

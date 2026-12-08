@@ -9,10 +9,10 @@ const noise = a => ['confirmed', 'login'].includes(a.action);
 
 function pretty(a) {
   const m = /^force discharge (\d+) W/.exec(a.action);
-  if (m) return `Selling at ${(m[1] / 1000).toFixed(1)} kW`;
+  if (m) return `Forced discharge at ${(m[1] / 1000).toFixed(1)} kW`;
   const c = /^force charge (\d+) W/.exec(a.action);
-  if (c) return `Charging at ${(c[1] / 1000).toFixed(1)} kW`;
-  const map = {'self-consumption': 'Self-use', 'app start': 'Sundown started', 'control ON': 'Automatic control on',
+  if (c) return `Forced charge at ${(c[1] / 1000).toFixed(1)} kW`;
+  const map = {'self-consumption': 'Self-consumption', 'app start': 'Sundown started', 'control ON': 'Automatic control on',
     'control OFF (kill switch)': 'Automatic control off', 'override cleared': 'Back to Auto', 'export settings changed': 'Export settings changed'};
   const t = map[a.action] || a.action;
   return t.charAt(0).toUpperCase() + t.slice(1);
@@ -54,7 +54,7 @@ function sessions(acts) {   // newest-first in, newest-first out
     if (a.action.startsWith('force discharge')) { if (!open) open = {start: a.ts, who: who(a), why: a.why}; }
     else if (open && (/^(self-consumption|hold|force )/.test(a.action) || a.action === 'app start')) { out.push({...open, end: a.ts, stop: a.action === 'app start' ? 'app restarted' : a.why}); open = null; }
   }
-  if (open) out.push({...open, end: null, stop: 'still selling'});
+  if (open) out.push({...open, end: null, stop: 'still running'});
   return out.reverse();
 }
 
@@ -67,12 +67,12 @@ export function renderMessages() {
   $('l-alert').hidden = !alert;
   if (alert) set('l-alerttxt', `${esc(pretty(alert))} at ${tm(alert.ts)} ${new Date(alert.ts * 1000).toLocaleDateString('en-AU', {weekday: 'short'})}: ${esc(alert.why)}` +
     (/outside the app/i.test(alert.why) ? '. If that was Amber SmartShift, disconnect it.' : ''));
-  if (!app.LOG) { set('l-list', '<div class="empty">Getting the log from the hub…</div>'); return; }
+  if (!app.LOG) { set('l-list', '<div class="empty">Loading the log from the hub.</div>'); return; }
   if (L.filter === 'Sessions') {
     const ss = sessions(acts).slice(0, 20);
     set('l-list', ss.length ? '<div class="logcard">' + ss.map(x => `<div class="sess"><div><b>${new Date(x.start * 1000).toLocaleDateString('en-AU', {weekday: 'short', day: 'numeric', month: 'short'})}</b> · ${tm(x.start)} → ${x.end ? tm(x.end) : 'now'}
       <div class="w">${esc(x.who)}: ${esc(x.why)} · stopped: ${esc(x.stop)}</div></div><div class="v">${dur((x.end || Date.now() / 1000) - x.start)}</div></div>`).join('') + '</div>'
-      : '<div class="empty">No selling sessions in the recent log.</div>');
+      : '<div class="empty">No forced discharge sessions in the recent log.</div>');
     return;
   }
   const list = acts.filter(L.filter === 'Alerts' ? isAlert : L.filter === 'Changes' ? isChange : () => true);

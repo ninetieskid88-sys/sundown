@@ -47,7 +47,7 @@ service cloud.firestore {
       match /commands/{id} {
         allow read: if isPC(site) || canView(site);
         // viewers may only ask for data ('refresh' = live mode, 'day' = a past day); full-control accounts send the rest
-        allow create: if ((canControl(site) && request.resource.data.type in ['control', 'override', 'tonight', 'export', 'share', 'update', 'refresh', 'day'])
+        allow create: if ((canControl(site) && request.resource.data.type in ['control', 'override', 'tonight', 'export', 'share', 'update', 'module', 'refresh', 'day'])
             || (canView(site) && request.resource.data.type in ['refresh', 'day']))
           && request.resource.data.keys().hasOnly(['type', 'params', 'created', 'status', 'by'])
           && request.resource.data.params is map
