@@ -339,7 +339,7 @@ class Module:
 
     # ---------- tablet ----------
     KEEP = ("did", "before", "zbefore", "set", "zset", "hands_off", "topup_end", "started", "stopped",
-            "manual", "mcut", "cut_at", "override_until", "eased")
+            "manual", "mcut", "cut_at", "override_until", "eased", "run", "ac_base")
 
     def save_run(self, ctx):
         """Keep what Sundown is doing with the aircon across hub restarts (updates, crashes)."""
@@ -603,8 +603,9 @@ class Module:
         elif self.ac_base is None and not self.run:
             loads = sorted(x[1] for x in self.pre if t - x[0] <= 900)
             out = self.outside(now)
-            if len(loads) >= 3 and out is not None:
-                self.ac_base = loads[len(loads) // 2]
+            base = loads[len(loads) // 2] if len(loads) >= 3 else d["base"].get(h)   # else the learned house load
+            if base is not None and out is not None:
+                self.ac_base = base
                 self.run = {"k": f"{self.info.get('mode')}:{int(out // 5) * 5}", "sum": 0.0, "n": 0, "t0": t}
             else:
                 self.run = {"skip": True}      # came on before we saw the house without it: don't learn this run
@@ -1059,12 +1060,26 @@ class Module:
         return above - house - float(c.get("night_keep", 1)), house, (end - now).total_seconds() / 3600
 
     def night_short(self, ctx, r, now):
-        """True if the aircon, running as it is, would take the battery to min SoC before morning."""
+        """True if the aircon, running as it is, would take the battery to min SoC before morning.
+        It only counts the hours the forecast says it is needed: cooling while outside is within 2° of the
+        setpoint or above it, heating while outside is 2° or more below it. Unknown hours count as needed."""
         mode = self.info.get("mode")
+        mode = mode if mode in ("heat", "cool") else "heat"
+        sp = self.info.get("setTemp")
         spare, house, hours = self.night_battery(ctx, r, now)
-        draw = self.ac_draw(ctx, mode if mode in ("heat", "cool") else "heat", self.outside(now)) / 1000
-        self.night_info = {"spare": spare, "house": house, "hours": hours, "draw": draw}
-        return spare < draw * hours
+        draw = self.ac_draw(ctx, mode, self.outside(now)) / 1000
+        end, t, need, until = now + timedelta(hours=hours), now, 0.0, None
+        while t < end:
+            nxt = min(t.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
+            out = self.wx.at(t, "temp")
+            if out is None or sp is None or (out >= sp - 2 if mode == "cool" else out <= sp - 2):
+                e = draw * (nxt - t).total_seconds() / 3600
+                if until is None and spare < need + e:
+                    until = t + timedelta(hours=max(0.0, spare - need) / draw) if draw else t
+                need += e
+            t = nxt
+        self.night_info = {"spare": spare, "house": house, "hours": hours, "draw": draw, "need": need, "until": until}
+        return spare < need
 
     def comfortable(self, ctx, now):
         """Overnight: the house is at the setpoint and outside stays on the right side of it for the next 3 h
@@ -1096,14 +1111,13 @@ class Module:
             return
         if not c["night_on"]:
             return
-        self.night_short(ctx, r, now)
+        short = self.night_short(ctx, r, now)
         n = self.night_info
         until = ctx.settings["reserve_until"]
-        hrs = max(0.0, n["spare"] / n["draw"]) if n["draw"] else 0
-        if hrs >= n["hours"]:
+        if not short:
             why = f"Battery covers the aircon and house until {until}."
         else:
-            why = f"Battery covers the aircon until {(now + timedelta(hours=hrs)):%H:%M}."
+            why = f"Battery covers the aircon until {n['until']:%H:%M}."
         self.plan = {"mode": None, "why": why}
         if n["spare"] <= 0:
             self.apply(ctx, "night", {"state": "off"},
@@ -1113,13 +1127,20 @@ class Module:
             self.cut_at = time.time()
             return
         mode, sp = self.info.get("mode"), self.info.get("setTemp")
+        old = (self.before or {}).get("setTemp")
+        if self.did == "night" and old is not None and old != sp and n["spare"] >= n["need"] * 1.2 + n["draw"]:
+            self.apply(ctx, "night", {"setTemp": old},
+                       f"Battery covers the aircon and house until {until}. Setpoint back to {old:g}°.")
+            self.did, self.before, self.set = None, None, None
+            return
+        if not short:
+            return
         target = float(c["night_min"]) if mode == "heat" else float(c["night_max"]) if mode == "cool" else None
         if target is None or sp is None or (self.set or {}).get("setTemp") == target:
             return
         if (mode == "heat" and sp > target) or (mode == "cool" and sp < target):
-            run = n["spare"] / n["draw"] if n["draw"] else 0
             self.apply(ctx, "night", {"setTemp": target},
-                       f"Battery covers the aircon until {(now + timedelta(hours=run)):%H:%M}. "
+                       f"Battery covers the aircon until {n['until']:%H:%M}. "
                        f"Setpoint {'raised' if mode == 'cool' else 'lowered'} to {target:g}° to extend run time.")
 
     def topup_rule(self, ctx, r, now, window):
