@@ -6,7 +6,7 @@ The tablet answers on http://<tablet-ip>:2025 (some older or rebranded units use
 Not an official API: it's what the MyPlace app and Home Assistant's advantage_air integration use.
 
 Solar aircon (the main rule): heat or cool the house on your own solar, pulling (next to) nothing from the grid.
-  - Comfort follows the BOM forecast: it only cools on a hot day and only heats on a
+  - Comfort follows the weather forecast: it only cools on a hot day and only heats on a
     cold one, and it cools (or heats) deeper when the night ahead is forecast hot (or cold), less when it isn't.
   - Smart: it forecasts the rest of the day's solar for your panels (learned from your own history) and your
     house's use without the aircon, and only lets the aircon use solar that would otherwise charge the battery
@@ -196,36 +196,43 @@ def hour_key(d):
     return d.strftime("%Y-%m-%dT%H")
 
 
-class BOM:
-    """Bureau of Meteorology (api.weather.bom.gov.au, what the BOM app uses): hourly temperature and cloud,
-    today's top and tonight's low, the temperature right now. Sunshine on the panels = clear-sky sunshine
-    (geometry) x how much that hour's cloud cuts it (learned). Refreshed every 30 min."""
-    API = "https://api.weather.bom.gov.au/v1"
+# Open-Meteo WMO weather codes -> the sky words the cloud table is keyed by (learned per word)
+WMO = {0: "sunny", 1: "mostly_sunny", 2: "partly_cloudy", 3: "cloudy", 45: "fog", 48: "fog",
+       51: "light_shower", 53: "light_shower", 55: "shower", 56: "light_shower", 57: "shower",
+       61: "light_rain", 63: "rain", 65: "rain", 66: "light_rain", 67: "rain",
+       71: "snow", 73: "snow", 75: "snow", 77: "snow", 80: "light_shower", 81: "shower", 82: "heavy_shower",
+       85: "snow", 86: "snow", 95: "storm", 96: "storm", 99: "storm"}
+
+
+class Weather:
+    """Forecast from Open-Meteo (free public weather API; in Australia it uses the BOM's ACCESS model):
+    hourly temperature and sky, today's top and tonight's low, the temperature right now. Sunshine on the
+    panels = clear-sky sunshine (geometry) x how much that hour's sky cuts it (learned). Refreshed every 30 min."""
+    API = "https://api.open-meteo.com/v1/forecast"
 
     def __init__(self):
         self.hours = {}       # "YYYY-MM-DDTHH" (local start of hour) -> {"temp", "icon"} (past hours kept)
-        self.top, self.low = {}, {}   # local date -> forecast max / min (min = the night before that date)
-        self.now = None       # (temp, unix time of the observation)
-        self.geo = None
+        self.top, self.low = {}, {}   # local date -> forecast max / min (min = the early morning of that date)
+        self.now = None       # (temp, unix time of the reading)
         self.where = None     # (lat, lon, arrays) for clear_sky
         self.cloud = dict(CLOUD)
         self.fetched = 0
         self.key = None
         self.err = None
 
-    def _get(self, path):
-        req = urllib.request.Request(f"{self.API}/{path}", headers={"User-Agent": "Sundown (personal use)"})
+    def _get(self, lat, lon):
+        q = urllib.parse.urlencode({
+            "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}", "timeformat": "unixtime", "timezone": "auto",
+            "hourly": "temperature_2m,weather_code", "daily": "temperature_2m_max,temperature_2m_min",
+            "current": "temperature_2m", "past_days": 1, "forecast_days": 3})
+        req = urllib.request.Request(f"{self.API}?{q}", headers={"User-Agent": "Sundown"})
         with urllib.request.urlopen(req, timeout=20) as r:
             return json.loads(r.read())
-
-    @staticmethod
-    def local(iso):
-        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
 
     def get(self, c):
         lat, lon = str(c["lat"]).strip(), str(c["lon"]).strip()
         if not lat or not lon:
-            raise RuntimeError("Enter your latitude and longitude for the BOM forecast.")
+            raise RuntimeError("Enter your latitude and longitude for the weather forecast.")
         arrays = [(float(a["tilt"]), FACING.get(a["facing"], 0), float(a["panels"])) for a in c["arrays"] or []
                   if float(a.get("panels") or 0) > 0]
         if not arrays:
@@ -233,27 +240,24 @@ class BOM:
         n = sum(x[2] for x in arrays)
         self.where = (float(lat), float(lon), [(x[0], x[1], x[2] / n) for x in arrays])
         if (lat, lon) != self.key:
-            found = self._get(f"locations?search={float(lat):.4f},{float(lon):.4f}")["data"]
-            if not found:
-                raise RuntimeError("The BOM has no forecast for that latitude and longitude. Check them.")
-            self.geo, self.key, self.fetched = found[0]["geohash"][:6], (lat, lon), 0
+            self.key, self.fetched = (lat, lon), 0
             self.hours, self.top, self.low = {}, {}, {}
         if time.time() - self.fetched < 1800:
             return self.hours
-        for h in self._get(f"locations/{self.geo}/forecasts/hourly")["data"]:
-            self.hours[hour_key(self.local(h["time"]))] = {"temp": h.get("temp"), "icon": h.get("icon_descriptor")}
-        for dd in self._get(f"locations/{self.geo}/forecasts/daily")["data"]:
-            day = self.local(dd["date"]).strftime("%Y-%m-%d")
-            if dd.get("temp_max") is not None:
-                self.top[day] = float(dd["temp_max"])
-            if dd.get("temp_min") is not None:
-                self.low[day] = float(dd["temp_min"])
-        try:
-            o = self._get(f"locations/{self.geo}/observations")
-            if o["data"].get("temp") is not None:
-                self.now = (float(o["data"]["temp"]), self.local(o["metadata"]["observation_time"]).timestamp())
-        except Exception:
-            pass                                   # observations are optional (forecast temp is the fallback)
+        d = self._get(float(lat), float(lon))
+        h = d.get("hourly") or {}
+        for t, temp, code in zip(h.get("time", []), h.get("temperature_2m", []), h.get("weather_code", [])):
+            self.hours[hour_key(datetime.fromtimestamp(t))] = {"temp": temp, "icon": WMO.get(code)}
+        dd = d.get("daily") or {}
+        for t, hi, lo in zip(dd.get("time", []), dd.get("temperature_2m_max", []), dd.get("temperature_2m_min", [])):
+            day = datetime.fromtimestamp(t).strftime("%Y-%m-%d")
+            if hi is not None:
+                self.top[day] = float(hi)
+            if lo is not None:
+                self.low[day] = float(lo)
+        cur = d.get("current") or {}
+        if cur.get("temperature_2m") is not None:
+            self.now = (float(cur["temperature_2m"]), float(cur.get("time") or time.time()))
         old = hour_key(datetime.now() - timedelta(days=2))
         self.hours = {k: v for k, v in self.hours.items() if k >= old}
         self.fetched = time.time()
@@ -301,7 +305,7 @@ class Module:
         self.zset = {}           # what we set on each zone
         self.hands_off = None    # rule the user overrode by hand: leave it until that rule ends
         self.test = True
-        self.wx = self.bom = BOM()
+        self.wx = self.bom = Weather()
         self.plan = None         # latest forecast / decision, for status()
         self.solar_ticks = 0
         self.bad_since = None    # when the house started pulling from grid / battery with our aircon on
@@ -327,6 +331,8 @@ class Module:
         self.pre = []            # [(ts, load W)] while the aircon is off: the last 10 minutes
         self.ac_base = None      # house load just before the aircon came on (its baseline for this run)
         self.uses = None         # average use text for the device card
+        self.scenes = {}         # MyPlace scenes from the tablet (their timers can switch the aircon)
+        self.scene_warn = None   # a scene timer that turns the aircon off during Sundown's hours
         self.run = None          # this run's draw so far: {k, sum, n, t0, t1}, or {skip}
         self.night_info = None   # overnight battery check: spare kWh, house kWh, hours left, aircon kW
         self.load_run(ctx)       # carry on with what Sundown was doing before a restart
@@ -362,7 +368,46 @@ class Module:
             d = json.loads(r.read())
         ac = d["aircons"][ctx.config["ac"]]
         self.info, self.zones = ac["info"], ac.get("zones", {})
+        self.scenes = (d.get("myScenes") or {}).get("scenes") or {}
         return self.info
+
+    # ---------- MyPlace scene timers ----------
+    def scene_offs(self, ctx):
+        """Timed scenes that turn this aircon off: [(name, minutes after midnight)]."""
+        ac, out = ctx.config["ac"], []
+        for sc in self.scenes.values():
+            if not sc.get("timerEnabled") or not sc.get("activeDays") or ac not in (sc.get("aircons") or {}):
+                continue
+            name = (sc.get("name") or "Unnamed").strip()
+            if sc.get("airconStopTimeEnabled") and sc.get("airconStopTime") is not None:
+                out.append((name, int(sc["airconStopTime"])))
+            if (sc["aircons"][ac].get("info") or {}).get("state") == "off" and sc.get("startTime") is not None:
+                out.append((name, int(sc["startTime"])))
+        return out
+
+    @staticmethod
+    def clock(m):
+        h, mm = divmod(int(m) % 1440, 60)
+        return f"{(h % 12) or 12}:{mm:02d} {'am' if h < 12 else 'pm'}"
+
+    def scene_off_now(self, ctx, now):
+        """The scene whose timer just turned the aircon off (within 3 minutes), or None."""
+        m = now.hour * 60 + now.minute
+        for name, t in self.scene_offs(ctx):
+            if (m - t) % 1440 <= 3:
+                return name, t
+        return None
+
+    def scene_check(self, ctx):
+        """Warn about a scene timer that turns the aircon off while Sundown may be running it."""
+        c = ctx.config
+        start = c["solar_from"]
+        end = c["topup_until"] if c.get("topup_on") and c["topup_until"] > c["solar_to"] else c["solar_to"]
+        hm = lambda m: f"{int(m) // 60 % 24:02d}:{int(m) % 60:02d}"
+        hits = [(n, t) for n, t in self.scene_offs(ctx) if start <= hm(t) < end]
+        self.scene_warn = (None if not hits else
+                           "; ".join(f"MyPlace scene “{n}” turns the aircon off at {self.clock(t)}" for n, t in hits)
+                           + ", while Sundown may be running it. Remove that time from the scene in the MyPlace app.")
 
     def send(self, ctx, change, why, zones=None):
         """change: dict for the aircon's info, e.g. {"state": "off"}; zones: {"z01": {"setTemp": 23}}.
@@ -499,7 +544,7 @@ class Module:
         d.setdefault("ac", {})        # "cool:30" (mode : outside temp, 5° bands) -> aircon W
         d.setdefault("kwp", {})       # hour -> panel W per W/m² of clear-sky sunshine (fallback)
         d.setdefault("kwp_sun", {})   # sun position "bearing:height" -> same, captures seasonal shading
-        d.setdefault("tbias", {})     # BOM top / low vs observed: learned local correction °C
+        d.setdefault("tbias", {})     # forecast top / low vs observed: learned local correction °C
         return d
 
     def kwp_at(self, ctx, t, default=None):
@@ -608,7 +653,7 @@ class Module:
 
     def track(self, ctx, r, now):
         """Record, per day: hourly solar forecast (first made and latest before the hour) and actual,
-        predicted battery-full time (each hour) and actual, BOM top / low and what was observed."""
+        predicted battery-full time (each hour) and actual, forecast top / low and what was observed."""
         if not self.wx.where:
             return
         d = self.learnt(ctx)
@@ -620,7 +665,7 @@ class Module:
         if out is not None:
             if 6 <= now.hour < 21:
                 T["obs_max"] = out if T["obs_max"] is None else max(T["obs_max"], out)
-            if now.hour < 9:          # the night before this date (BOM's min is for the early morning)
+            if now.hour < 9:          # the night before this date (the forecast min is for the early morning)
                 T["obs_min"] = out if T["obs_min"] is None else min(T["obs_min"], out)
         if T["full"] is None and r["soc"] >= 99.5:
             T["full"] = now.strftime("%H:%M")
@@ -653,7 +698,7 @@ class Module:
             ctx.log("Forecast check", self.check_text(ctx, now))
 
     def learn_temps(self, ctx, T):
-        """How far BOM's top / low runs from what's observed here: a slow running correction."""
+        """How far the forecast top / low runs from what's observed here: a slow running correction."""
         b = self.learnt(ctx)["tbias"]
         since = T.get("since", "99:99")
         if T["top_fc"] is not None and T["obs_max"] is not None and since <= "10:00":
@@ -692,9 +737,9 @@ class Module:
         elif T["full"]:
             bits.append(f"Battery full at {T['full']}")
         if T["top_fc"] is not None and T["obs_max"] is not None:
-            bits.append(f"Top: BOM forecast {T['top_fc']:g}°, measured {T['obs_max']:g}°")
+            bits.append(f"Top: forecast {T['top_fc']:g}°, measured {T['obs_max']:g}°")
         if T["low_fc"] is not None and T["obs_min"] is not None:
-            bits.append(f"Overnight low: BOM forecast {T['low_fc']:g}°, measured {T['obs_min']:g}°")
+            bits.append(f"Overnight low: forecast {T['low_fc']:g}°, measured {T['obs_min']:g}°")
         return " · ".join(bits) or "Nothing to compare yet."
 
     @staticmethod
@@ -921,15 +966,15 @@ class Module:
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
         today, tomorrow = day.strftime("%Y-%m-%d"), (day + timedelta(days=1)).strftime("%Y-%m-%d")
         top, low = self.bom.top.get(today), self.bom.low.get(tomorrow)
-        src = "BOM"
+        src = "Forecast"
         tb = self.learnt(ctx)["tbias"]
-        if top is not None and tb.get("top_n", 0) >= 5:     # after 5 days: correct for how BOM runs here
+        if top is not None and tb.get("top_n", 0) >= 5:     # after 5 days: correct for how the forecast runs here
             top += tb["top"]
-            src = "BOM (corrected)"
+            src = "Corrected forecast"
         if low is not None and tb.get("low_n", 0) >= 5:
             low += tb["low"]
         if not self.wx.hours:
-            return None, None, "Waiting for the BOM forecast."
+            return None, None, "Waiting for the weather forecast."
         top = top if top is not None else max(self.wx.temps(day + timedelta(hours=6), day + timedelta(hours=21)) or [0])
         low = low if low is not None else min(self.wx.temps(day + timedelta(hours=20), day + timedelta(hours=32)) or [99])
         np_ = self.night_plan(ctx, now)
@@ -943,31 +988,31 @@ class Module:
             if cold_day or (night_cold and not hot_day):
                 t0 = np_["heat_t0"]
                 t = min(float(c["warmest"]), max(float(c["heat_temp"]), t0))
-                return "heat", round(t * 2) / 2, (f"{src} forecast top {top:.0f}°, low {low:.0f}°{tail}. It needs to be "
+                return "heat", round(t * 2) / 2, (f"{src}: top {top:.0f}°, low {low:.0f}°{tail}. It needs to be "
                                                   f"{t0:.1f}° at sundown to stay above {lo:g}°"
                                                   + (f", so heating to the {t:g}° limit" if t < t0 else ""))
             if hot_day or night_hot:
                 t0 = np_["cool_t0"]
                 t = max(float(c["coolest"]), min(float(c["cool_temp"]), t0))
-                return "cool", round(t * 2) / 2, (f"{src} forecast top {top:.0f}°, low {low:.0f}°{tail}. It needs to be "
+                return "cool", round(t * 2) / 2, (f"{src}: top {top:.0f}°, low {low:.0f}°{tail}. It needs to be "
                                                   f"{t0:.1f}° at sundown to stay under {hi:g}°"
                                                   + (f", so cooling to the {t:g}° limit" if t > t0 else ""))
-            return self.inside_need(c, f"{src} forecast top {top:.0f}°, low {low:.0f}°{tail}")
+            return self.inside_need(c, f"{src}: top {top:.0f}°, low {low:.0f}°{tail}")
         if top >= c["cool_outside"]:
-            t, why = float(c["cool_temp"]), f"{src} forecast top {top:.0f}°"
+            t, why = float(c["cool_temp"]), f"{src}: top {top:.0f}°"
             if low >= c["hot_night"]:
                 t, why = t - c["precool"], why + f". Hot night ahead (low {low:.0f}°), so cooling further"
             elif low <= c["hot_night"] - 6:
                 t, why = t + 1, why + f". Cool night ahead (low {low:.0f}°), so cooling less"
             return "cool", max(16.0, min(30.0, t)), why
         if top <= c["heat_outside"]:
-            t, why = float(c["heat_temp"]), f"{src} forecast top {top:.0f}°"
+            t, why = float(c["heat_temp"]), f"{src}: top {top:.0f}°"
             if low <= c["cold_night"]:
                 t, why = t + c["precool"], why + f". Cold night ahead (low {low:.0f}°), so heating further"
             elif low >= c["cold_night"] + 6:
                 t, why = t - 1, why + f". Mild night ahead (low {low:.0f}°), so heating less"
             return "heat", max(10.0, min(30.0, t)), why
-        return self.inside_need(c, f"{src} forecast top {top:.0f}°, low {low:.0f}°")
+        return self.inside_need(c, f"{src}: top {top:.0f}°, low {low:.0f}°")
 
     def inside_need(self, c, fc):
         """The forecast doesn't call for the aircon: still cool / heat if it is warm / cold inside."""
@@ -1238,8 +1283,8 @@ class Module:
             except RuntimeError as e:
                 self.wx.err = str(e)
             except Exception as e:
-                print(f"[myplace] BOM: {e}", flush=True)
-                self.wx.err = "The BOM forecast could not be loaded. Sundown will try again shortly."
+                print(f"[myplace] weather: {e}", flush=True)
+                self.wx.err = "The weather forecast could not be loaded. Sundown will try again shortly."
             self.wx.cloud = {**CLOUD, **self.learnt(ctx).get("cloud", {})}
             d = self.learnt(ctx)
             if (not d.get("learned_at") or d.get("v") != 3) and self.wx.hours:
@@ -1249,7 +1294,15 @@ class Module:
         self.drift_tick(ctx, now)
 
         # you changed it by hand after we did: leave it alone until that rule ends
-        if self.did and self.changed_by_hand():
+        self.scene_check(ctx)
+        sc = self.did and self.changed_by_hand() and not on and self.scene_off_now(ctx, now)
+        if sc:
+            ctx.log(f"Aircon turned off by MyPlace scene “{sc[0]}”",
+                    f"The scene's timer turns the aircon off at {self.clock(sc[1])}. Sundown will leave it off until "
+                    f"the {RULE_NAMES.get(self.did, self.did)} rule ends. Remove that time from the scene in the "
+                    f"MyPlace app so it stops cutting Sundown's runs.", ok=False)
+            self.hands_off, self.did, self.before, self.zbefore, self.set, self.zset = self.did, None, None, None, None, {}
+        elif self.did and self.changed_by_hand():
             if self.did == "solar" and c.get("watch_manual", True):
                 ctx.log("Aircon changed by hand", "Now treated as a manual run: it is cut out if the house draws from the grid "
                         "or battery. Turn it back on after a cut-out to override.")
@@ -1428,6 +1481,8 @@ class Module:
                                          f"({tp['mins']:.0f} minutes of {'heating' if tp['mode'] == 'heat' else 'cooling'})")
         if self.wx.err:
             bits.append(self.wx.err)
+        if self.scene_warn:
+            bits.append(self.scene_warn)
         out = self.bom.temp_now()
         if out is not None:
             bits.append(f"Outside {out:.1f}°")
