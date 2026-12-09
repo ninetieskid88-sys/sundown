@@ -37,9 +37,11 @@ class Updater:
     def local(self):
         try:
             self.info.update(git=True, commit=self.git("rev-parse", "--short", "HEAD"),
-                             time=int(self.git("log", "-1", "--format=%ct")))
+                             time=int(self.git("log", "-1", "--format=%ct")),
+                             # last change to the remote page's files: the page compares this, not every hub commit
+                             page_time=int(self.git("log", "-1", "--format=%ct", "--", "remote/public") or 0) or None)
         except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
-            self.info.update(git=False, commit=None, time=None)
+            self.info.update(git=False, commit=None, time=None, page_time=None)
 
     def status(self):
         return {**self.info, "auto": self.db.settings()["auto_update"]}

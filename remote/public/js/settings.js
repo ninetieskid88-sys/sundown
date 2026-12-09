@@ -229,8 +229,10 @@ export function swState(S = app.S) {
   const a = S.app, W = app.WEB;
   if (!a) return {who: 'hub', msg: "The hub runs an older Sundown that can't check for updates. Update it by hand."};
   if (a.behind > 0) return {who: 'hub', msg: `Update available for the hub (${a.behind} change${a.behind > 1 ? 's' : ''}).`, can: a.git};
-  if (W && W.time && a.time && a.time < W.time - 60) return {who: 'hub', msg: 'The hub is running older software than this page.', can: a.git};
-  if (W && W.time && a.time && a.time > W.time + 60) return {who: 'page', msg: 'This page is older than the hub software. Reload the page. If that does not fix it, the page needs to be redeployed.'};
+  // compare the last change to the page's own files when both sides know it (hub-only commits don't need a redeploy)
+  const [h, p] = a.page_time && W && W.page_time ? [a.page_time, W.page_time] : [a.time, W && W.time];
+  if (p && h && h < p - 60) return {who: 'hub', msg: 'The hub is running older software than this page.', can: a.git};
+  if (p && h && h > p + 60) return {who: 'page', msg: 'This page is older than the hub software. Reload the page. If that does not fix it, the page needs to be redeployed.'};
   return null;
 }
 export function renderUpdateNote() {

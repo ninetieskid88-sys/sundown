@@ -8,8 +8,10 @@ Copy-Item "$here\..\static\vendor\chart.umd.min.js" "$here\public\static\vendor\
 foreach ($f in "icon.svg", "apple-touch-icon.png") { Copy-Item "$here\..\static\$f" "$here\public\static\$f" -Force }
 # version stamp for the page: the git commit it was deployed from (the page compares it with the hub's)
 $commit = (git -C "$here\.." rev-parse --short HEAD 2>$null); $ctime = (git -C "$here\.." log -1 --format=%ct 2>$null)
+$ptime = (git -C "$here\.." log -1 --format=%ct -- remote/public 2>$null)   # last change to the page's own files
 if (-not $ctime) { $commit = $null; $ctime = 0 }
-@{commit = $commit; time = [int64]$ctime; deployed = [int64][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()} | ConvertTo-Json -Compress |
+if (-not $ptime) { $ptime = $ctime }
+@{commit = $commit; time = [int64]$ctime; page_time = [int64]$ptime; deployed = [int64][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()} | ConvertTo-Json -Compress |
     Set-Content -Path "$here\public\version.json" -Encoding ASCII
 Push-Location $here
 firebase deploy --only "hosting,firestore:rules"
