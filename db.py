@@ -22,6 +22,7 @@ DEFAULTS = {
     "window_end": "21:00",
     "stop_soc": 20,             # forced discharge stops here
     "floor_soc": 20,            # mirror of the inverter's hardware floor; stop_soc can't go below
+    "export_spread": True,      # spread the export over the window (battery W = budget / hours left, min the house load); off = full max_power until the stop SoC
     "max_power": 5000,          # forced discharge W (export window and manual Discharge)
     "charge_power": 5000,       # forced charge W (manual Charge)
     "battery_kwh": 22.4,

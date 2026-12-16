@@ -1,4 +1,5 @@
 """Control loop: read inverter, log, decide, write. Safety rules from CLAUDE.md."""
+import collections
 import math
 import threading
 import time
@@ -29,6 +30,8 @@ class Controller:
         self.module_req = None    # battery mode asked for by an add-on module (modules.py), lapses by itself
         self.confirmed = True     # inverter confirmed current target
         self.pending_self = None  # (who, why): must reach self-consumption even if control is off
+        self.hist = collections.deque(maxlen=60)   # (ts, load W, pv W) of recent polls, for the export spread
+        self.p_ts = 0             # when the spread power last changed
         self.read_fails = 0
         self.write_fails = 0
         self.last_log = 0
@@ -49,7 +52,7 @@ class Controller:
     def status(self):
         s = self.db.settings()
         self.refresh_reserve(s)
-        stop, source = self.effective_stop(s, (self.latest or {}).get("soc"))
+        stop, source = self.effective_stop(s, None if s.get("export_spread", True) else (self.latest or {}).get("soc"))
         base, _ = self.base_stop(s)
         o = self.reserve or {}
         return {"reading": self.latest, "error": self.error, "target": describe(self.target),
@@ -143,6 +146,25 @@ class Controller:
         except ModbusError:
             pass  # try again next poll; never trips the watchdog
 
+    def spread_power(self, r, s, now, soc, stop, P):
+        """Battery discharge W for the export window, spread over the time left: the battery energy above the night
+        stop divided by the hours to the window end (the house load comes out of it too), but never less than the
+        house needs (else the grid tops up at the peak rate). Moves only by 500 W+ and at most every 2 min."""
+        end = stats.at(now, s["window_end"])
+        hrs = max((end - now.timestamp()) / 3600, 0.05)
+        budget = max(0.0, (soc - stop) / 100 * float(s["battery_kwh"]))
+        recent = [(l, p) for ts, l, p in self.hist if now.timestamp() - ts <= 120]
+        load = sum(x[0] for x in recent) / len(recent) if recent else r["load"]
+        pv = sum(x[1] for x in recent) / len(recent) if recent else r["pv"]
+        want = max(budget / hrs * 1000, load - pv, 500)
+        p = int(min(P, round(want / 100) * 100))
+        prev = self.target[1] if self.target and self.target[0] == "discharge" else None
+        if prev is not None and abs(p - prev) < 500 and p < P and time.time() - self.p_ts < 120:
+            return prev
+        if prev != p:
+            self.p_ts = time.time()
+        return p
+
     def decide(self, r, s, now):
         """Returns (target, who, why)."""
         ov = s["override"]
@@ -168,6 +190,12 @@ class Controller:
             return ("self",), who, why_m
         if mode == "auto":
             if in_window(now, s):
+                if s.get("export_spread", True):
+                    # night stop only: the house load before the window ends is taken from the battery as it goes
+                    stop_n, _ = self.effective_stop(s)
+                    if soc > stop_n + (0 if discharging else 1):
+                        return ("discharge", self.spread_power(r, s, now, soc, stop_n, P)), who, "export window"
+                    return ("self",), who, f"reached stop SoC {stop_n}%"
                 if room:
                     return ("discharge", P), who, "export window"
                 return ("self",), who, f"reached stop SoC {stop}%"
@@ -206,6 +234,7 @@ class Controller:
                     pass
             return
         self.latest = r
+        self.hist.append((now.timestamp(), r["load"], r["pv"]))
         self.store_totals(now)
         self.refresh_reserve(s)
 
@@ -235,10 +264,11 @@ class Controller:
             target = None
 
         if target != self.target:
+            quiet = bool(target and self.target and target[0] == self.target[0] == "discharge" and not pending)
             self.target = target
             self.confirmed = target is None or matches(r, target)
             self.write_fails = 0
-            if target is not None:
+            if target is not None and not quiet:    # power-only changes while spreading the export aren't logged
                 self.db.add_action(who, describe(target), why)
 
         # 4. write until the inverter confirms (this is also the 9pm hard stop with retry)
