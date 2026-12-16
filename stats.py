@@ -310,7 +310,8 @@ _tail_prof = [0.0, None]
 
 def window_tail(db, s, soc, stop, now=None):
     """kWh the house still takes from the battery between reaching the stop SoC and the end of the export
-    window (the smart stop only covers the night after the window). Net of solar, from the 7-day profile."""
+    window (the smart stop only covers the night after the window). Net of solar, from the 7-day profile; for
+    the next 2 h the house's live load counts if it's higher (aircon on, oven...)."""
     now = now or time.time()
     if not s.get("export_enabled", True) or soc is None or not (s["window_start"] <= _hm(now) < s["window_end"]):
         return 0.0
@@ -319,6 +320,8 @@ def window_tail(db, s, soc, stop, now=None):
     prof = _tail_prof[1]
     C, P = float(s["battery_kwh"]), max((s["max_power"] or 5000) / 1000, 0.5)
     end = at(datetime.fromtimestamp(now), s["window_end"])
+    r = db.query("SELECT AVG(MAX(load, 0)) AS l FROM readings WHERE ts >= ?", (now - 900,))
+    load_now = r[0]["l"] if r and r[0]["l"] is not None else None        # last 15 min, so a kettle doesn't count
     tail = 0.0
     for _ in range(4):
         hit = now + max(0.0, soc - stop - tail / C * 100) / 100 * C / P * 3600
@@ -327,6 +330,8 @@ def window_tail(db, s, soc, stop, now=None):
             dt = min(300, end - t)
             i = _slot(t)
             load, pv = prof["load"][i], prof["pv"][i] or 0
+            if load_now is not None and t < now + 7200:
+                load = max(load or 0, load_now)
             if load is not None:
                 tail += max(0.0, load - pv) / 1000 * dt / 3600
             t += dt

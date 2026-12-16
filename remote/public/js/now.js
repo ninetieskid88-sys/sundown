@@ -94,7 +94,10 @@ export function renderTonight() {
     {...line(`_Min SoC ${s.floor_soc}%`, slots.map(() => s.floor_soc), c.floor, {y2: true, width: 1, order: 4, group: 'SoC'}), borderDash: [2, 3], pointHoverRadius: 0},
   ];
   if (P.imp.some(v => v > 0.02)) sets.push(line('Import', ahead(P.imp, v => v > 0.02 ? -v : null), c.imp, {fill: true, dash: true, order: 3}));
-  draw('c-tonight', 'line', lab, sets, opts(kwFmt, {y2: true, padBottom: 18, ticks: hourTicks(slots), xticks: 40,
+  // fixed kW axis from all the data, so hiding a series in the legend doesn't rescale (and squash) the chart
+  const kws = [...A.exp, ...P.exp, ...A.load, ...P.load].filter(v => v != null), imps = P.imp.filter(v => v != null);
+  const ytop = Math.max(2, Math.ceil(Math.max(0, ...kws) * 1.1)), ybot = -Math.ceil(Math.max(0, ...imps) * 1.1 * 2) / 2;
+  draw('c-tonight', 'line', lab, sets, opts(kwFmt, {y2: true, ymin: ybot < -0.01 ? ybot : -1, ymax: ytop, padBottom: 18, ticks: hourTicks(slots), xticks: 40,
     now: {at: T.now_f, label: new Date(T.now_ts * 1000).toLocaleTimeString('en-AU', {hour: 'numeric', minute: '2-digit'}).replace(/\s?[ap]m/i, '')},
     band: T.window ? {from: T.window.from, to: T.window.to, label: `export ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}`} : null, legend: true}));
   // summary (all figures from the hub)
