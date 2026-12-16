@@ -1015,6 +1015,21 @@ class Module:
             return "heat", max(10.0, min(30.0, t)), why
         return self.inside_need(c, f"{src}: top {top:.0f}°, low {low:.0f}°")
 
+    def weather_holds(self, c, mode, inside, now, hours=0):
+        """Why not to start the aircon yet, or None: the house is inside the comfort range and the outside air is on the
+        right side of it (cooling: outside cooler than inside; heating: outside warmer), now and for the next `hours`."""
+        out = self.outside(now)
+        if inside is None or out is None:
+            return None
+        temps = [out] + (self.wx.temps(now, now + timedelta(hours=hours)) if hours else [])
+        lo, hi = float(c["night_min"]), float(c["night_max"])
+        tol, gap = (1.5, 1.0) if hours else (0.0, 0.0)     # an evening top-up also waits when only just out of range
+        if mode == "cool" and inside <= hi + tol and max(temps) < inside - gap:
+            return f"House at {inside:.1f}° and outside {out:.1f}°, cooler: no cooling needed yet"
+        if mode == "heat" and inside >= lo - tol and min(temps) > inside + gap:
+            return f"House at {inside:.1f}° and outside {out:.1f}°, warmer: no heating needed yet"
+        return None
+
     def inside_need(self, c, fc):
         """The forecast doesn't call for the aircon: still cool / heat if it is warm / cold inside."""
         inside = self.indoor(self.chosen_zones(c))
@@ -1159,6 +1174,10 @@ class Module:
         mode = (self.set or {}).get("mode") if running else ("heat" if inside < lo - 0.3 else "cool" if inside > hi + 0.5 else None)
         if not mode:
             return False
+        hold = None if running else self.weather_holds(c, mode, inside, now, 3)
+        if hold:                                  # it will settle by itself: outside stays on the right side for 3 h
+            self.topup_plan = {"why": f"No evening top-up needed. {hold}"}
+            return False
         spare, house = self.battery_spare(ctx, r, now)
         draw = self.ac_draw(ctx, mode, self.outside(now))
         mins = max(0.0, min(float(c["topup_max"]), spare / (draw / 1000) * 60))
@@ -1208,6 +1227,10 @@ class Module:
                                                    mode == "heat" and inside >= temp - 0.5):
             plan["why"] += f". Inside is already {inside:.1f}°"
             return False
+        hold = None if running else self.weather_holds(c, mode, inside, now)
+        if hold:                                  # cool house, cooler outside: don't pre-cool in the cold of the morning
+            plan["mode"], plan["why"] = None, hold
+            return False
         fc = self.forecast(ctx, r, now, mode, c["solar_to"]) if c["smart"] else None
         plan["fc"] = fc
         deficit = max(0, -r["grid"]) + max(0, -r["bat"])
@@ -1222,8 +1245,9 @@ class Module:
                         ease = 2 if mode == "cool" else -2
                         new = max(10, min(30, (self.set or {}).get("setTemp", temp) + ease))
                         self.apply(ctx, "solar", {"setTemp": new},
-                                   f"Solar dropped: the house drew {deficit:.0f} W from the grid and battery for "
-                                   f"{c['grace']:g} minutes. Easing the aircon off.",
+                                   (f"Solar dropped: the house drew {deficit:.0f} W from the grid and battery for "
+                                    f"{c['grace']:g} minutes. Easing the aircon off.") if deficit > c["cut_import"] else
+                                   "The battery would not be full by sundown with the aircon running. Easing the aircon off.",
                                    {z: {"setTemp": max(10, min(30, (self.zcur(z).get("setTemp") or temp) + ease))}
                                     for z in zs})
                         self.eased, self.bad_since = True, time.time()
@@ -1373,6 +1397,8 @@ class Module:
 
         if self.did and self.did != want:
             self.undo(ctx, f"{self.did} rule ended")
+            if want == "night":
+                self.read(ctx)                    # the undo may have switched it off: the night rule must see that
         if want == "night":
             self.night_rule(ctx, r, now)
             return
@@ -1435,8 +1461,11 @@ class Module:
 
     @staticmethod
     def _daytime(ctx, hm):
+        """Morning until the evening starts: the export window, or the end of the solar period if the window
+        is set earlier than the morning (so the night rule can't take over at midday)."""
         s = ctx.settings
-        return s["reserve_until"] <= hm < s["window_start"]
+        end = s["window_start"] if s["window_start"] > s["reserve_until"] else ctx.config["solar_to"]
+        return s["reserve_until"] <= hm < end
 
     # ---------- buttons ----------
     def action(self, ctx, name):
