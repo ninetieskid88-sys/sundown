@@ -121,9 +121,15 @@ app.request = date => {
   if (asked.has(app.SITE + date)) return;
   asked.add(app.SITE + date);
   const site = app.SITE;
-  watch(['sites', site, 'data', 'day_' + date], d => { if (d && app.SITE === site) { app.DAYS[date] = d; if (VIEW === 'usage') renderUsage(); } });
-  addDoc(collection(fs, 'sites', site, 'commands'), {type: 'day', params: {date}, created: serverTimestamp(), status: 'new', by: app.user.email})
-    .catch(e => toast(e.message, 'bad'));
+  let first = true;      // a stored day shows straight away; only ask the hub when there is none (or it is today's)
+  watch(['sites', site, 'data', 'day_' + date], d => {
+    if (d && app.SITE === site) { app.DAYS[date] = d; if (VIEW === 'usage') renderUsage(); }
+    if (!first) return;
+    first = false;
+    if (d && date !== new Date().toLocaleDateString('en-CA')) return;
+    addDoc(collection(fs, 'sites', site, 'commands'), {type: 'day', params: {date}, created: serverTimestamp(), status: 'new', by: app.user.email})
+      .catch(e => toast(e.message, 'bad'));
+  });
 };
 
 /* ---------- commands ---------- */

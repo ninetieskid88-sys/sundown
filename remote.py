@@ -32,6 +32,13 @@ LOG_EVERY = 300        # s between pushes of the log doc (30 nights + actions), 
 # data/* docs for the remote page's charts, also only while a page is open: (doc, seconds between pushes)
 DATA_EVERY = {"recent": 300, "history": 1800, "profile": 3600}
 PROFILE_DAYS = (7, 30, 90, 180, 365)
+# data/day_<date> (5-min series of one day) is written ALWAYS, not just while a page is open, so past days load straight
+# from Firestore: today every DAY_EVERY s, finished days once more at the end, missing days backfilled from the hub's
+# database (up to DAY_BACKFILL back, DAY_PER_RUN per run). ~300 writes/day, ~12 KB a day, 4.4 MB a year.
+DAY_EVERY = 300
+DAY_KEEP = 400
+DAY_BACKFILL = 90
+DAY_PER_RUN = 10
 VIEWER_CMDS = ("refresh", "day")   # commands view-only accounts may send
 MAX_AGE = 120          # commands older than this are ignored (PC was offline when it was sent)
 CMD_TYPES = ("control", "override", "tonight", "export", "share", "update", "module")
@@ -121,6 +128,7 @@ class RemoteLink:
         self.live_until = 0
         self.last_log = 0
         self.last_data = {}
+        self.days = None            # {date: pc_ts of its last write}, read from Firestore once
         self.wake = threading.Event()
         self.token, self.token_exp = None, 0
         self.last_target = None
@@ -212,6 +220,7 @@ class RemoteLink:
                         self.push()
                 if time.time() < self.live_until:
                     self.push_extras()
+                self.push_days()
                 if time.time() - last_clean > 3600:
                     last_clean = time.time()
                     self.cleanup()
@@ -330,16 +339,13 @@ class RemoteLink:
         for row in self.fs("POST", f"sites/{self.site}:runQuery", q):
             if row.get("document"):
                 self.fs("DELETE", row["document"]["name"].split("/documents/", 1)[1])
-        # past-day docs asked for by the Usage tab: keep them a day
-        try:
-            docs = self.fs("GET", f"sites/{self.site}/data", query="?pageSize=200&mask.fieldPaths=pc_ts").get("documents", [])
-        except HttpError:
-            docs = []
-        for d in docs:
-            name = d["name"].split("/documents/", 1)[1]
-            ts = float(dec((d.get("fields") or {}).get("pc_ts", {"doubleValue": 0})) or 0)
-            if name.rsplit("/", 1)[1].startswith("day_") and time.time() - ts > 86400:
-                self.fs("DELETE", name)
+        # day docs: keep DAY_KEEP days
+        self.days = None
+        self.list_days()
+        cut = (datetime.now() - timedelta(days=DAY_KEEP)).strftime("%Y-%m-%d")
+        for date in [d for d in (self.days or {}) if d < cut]:
+            self.fs("DELETE", f"sites/{self.site}/data/day_{date}")
+            self.days.pop(date, None)
 
     # ---------- status ----------
     def push(self):
@@ -480,3 +486,42 @@ class RemoteLink:
         a = d.timestamp()
         b = (d + timedelta(days=1)).timestamp()
         self.put("day_" + date, {"date": date, **self.series(stats.power(self.db, a, b, 300))})
+
+    def list_days(self):
+        """{date: pc_ts} of the data/day_<date> docs already in Firestore."""
+        out, tok = {}, ""
+        while True:
+            r = self.fs("GET", f"sites/{self.site}/data", query="?pageSize=300&mask.fieldPaths=pc_ts" + tok)
+            for d in r.get("documents", []):
+                name = d["name"].rsplit("/", 1)[1]
+                if name.startswith("day_"):
+                    out[name[4:]] = float(dec((d.get("fields") or {}).get("pc_ts", {"doubleValue": 0})) or 0)
+            if not r.get("nextPageToken"):
+                break
+            tok = "&pageToken=" + r["nextPageToken"]
+        self.days = out
+        return out
+
+    def push_days(self):
+        now = time.time()
+        if now - self.last_data.get("days", 0) < DAY_EVERY:
+            return
+        self.last_data["days"] = now
+        try:
+            if self.days is None:
+                self.list_days()
+            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            first = self.db.query("SELECT MIN(ts) AS t FROM readings")[0]["t"]
+            todo = [today.strftime("%Y-%m-%d")]
+            d = today - timedelta(days=1)
+            while first and d.timestamp() >= first - 86400 and (today - d).days <= DAY_BACKFILL:
+                date = d.strftime("%Y-%m-%d")
+                if self.days.get(date, 0) < (d + timedelta(days=1)).timestamp():   # missing, or written before the day ended
+                    todo.append(date)
+                d -= timedelta(days=1)
+            for date in todo[:DAY_PER_RUN]:
+                self.push_day(date)
+                self.days[date] = time.time()
+        except HttpError as e:
+            print(f"[remote] day docs failed: {e}", flush=True)
+
