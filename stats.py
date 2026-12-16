@@ -418,8 +418,12 @@ def tonight(db, s, st, profiles, now=None):
     max_p = (s["max_power"] or 5000) / 1000
     ch_p = (s.get("charge_power") or s["max_power"] or 5000) / 1000
     floor_k = float(s["floor_soc"]) / 100 * C
-    stop = (st.get("reserve") or {}).get("stop")
-    stop_k = float(stop if stop is not None else s["stop_soc"]) / 100 * C
+    res = st.get("reserve") or {}
+    # base stop (night need) + tonight's extra; what the house takes before the window ends is added per slot below,
+    # the same as the controller does (it is not in res["stop"] before the window starts)
+    stop = res.get("base") if res.get("base") is not None else res.get("stop")
+    stop_k = float(stop if stop is not None else s["stop_soc"]) / 100 * C + float(res.get("extra") or 0) / 100 * C
+    live_kw = max(0.0, r["load"] or 0) / 1000
     ov, ctl, ex = st.get("override"), st.get("control_enabled"), s.get("export_enabled", True)
     proj = {}
     for key, prof in profiles.items():
@@ -447,8 +451,20 @@ def tonight(db, s, st, profiles, now=None):
                 elif ex and s["window_start"] <= hm < s["window_end"]:
                     mode = "sell"
             exp = imp = 0.0
-            if mode == "sell" and soc > stop_k + 0.01:
-                out = min(max_p, (soc - stop_k) / dt)
+            tail_k = 0.0
+            if mode == "sell":     # house load still to come before the window ends (net of solar)
+                for j in range(k + 1, n - 1):
+                    tj = slots[j]
+                    if not (s["window_start"] <= _hm(tj) < s["window_end"]):
+                        break
+                    ij = _slot(tj)
+                    lj = (prof["load"][ij] if prof["load"][ij] is not None else avg) / 1000
+                    if tj < now + 7200:
+                        lj = max(lj, live_kw)
+                    tail_k += max(0.0, lj - (prof["pv"][ij] or 0) / 1000) * SLOT / 3600
+            stop_e = min(C, stop_k + tail_k)
+            if mode == "sell" and soc > stop_e + 0.01:
+                out = min(max_p, (soc - stop_e) / dt)
                 soc -= out * dt
                 net = out + pv - load
                 exp, imp = (net, 0.0) if net >= 0 else (0.0, -net)
