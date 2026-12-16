@@ -305,6 +305,34 @@ def load_profile(db, days):
     return {"load": load, "pv": pv, "days": round(sum(r["secs"] for r in rows) / 86400, 1)}
 
 
+_tail_prof = [0.0, None]
+
+
+def window_tail(db, s, soc, stop, now=None):
+    """kWh the house still takes from the battery between reaching the stop SoC and the end of the export
+    window (the smart stop only covers the night after the window). Net of solar, from the 7-day profile."""
+    now = now or time.time()
+    if not s.get("export_enabled", True) or soc is None or not (s["window_start"] <= _hm(now) < s["window_end"]):
+        return 0.0
+    if time.time() - _tail_prof[0] > 3600 or _tail_prof[1] is None:
+        _tail_prof[0], _tail_prof[1] = time.time(), load_profile(db, 7)
+    prof = _tail_prof[1]
+    C, P = float(s["battery_kwh"]), max((s["max_power"] or 5000) / 1000, 0.5)
+    end = at(datetime.fromtimestamp(now), s["window_end"])
+    tail = 0.0
+    for _ in range(4):
+        hit = now + max(0.0, soc - stop - tail / C * 100) / 100 * C / P * 3600
+        tail, t = 0.0, hit
+        while t < end:
+            dt = min(300, end - t)
+            i = _slot(t)
+            load, pv = prof["load"][i], prof["pv"][i] or 0
+            if load is not None:
+                tail += max(0.0, load - pv) / 1000 * dt / 3600
+            t += dt
+    return min(tail, (100 - stop) / 100 * C)
+
+
 def day_bounds(t=None):
     d = datetime.fromtimestamp(t or time.time()).replace(hour=0, minute=0, second=0, microsecond=0)
     return d.timestamp(), (d + timedelta(days=1)).timestamp()

@@ -1,4 +1,5 @@
 """Control loop: read inverter, log, decide, write. Safety rules from CLAUDE.md."""
+import math
 import threading
 import time
 import traceback
@@ -48,7 +49,7 @@ class Controller:
     def status(self):
         s = self.db.settings()
         self.refresh_reserve(s)
-        stop, source = self.effective_stop(s)
+        stop, source = self.effective_stop(s, (self.latest or {}).get("soc"))
         base, _ = self.base_stop(s)
         o = self.reserve or {}
         return {"reading": self.latest, "error": self.error, "target": describe(self.target),
@@ -83,9 +84,16 @@ class Controller:
         x = s.get("tonight_extra")
         return int(x["pct"]) if x and x.get("date") == datetime.now().strftime("%Y-%m-%d") else 0
 
-    def effective_stop(self, s):
+    def effective_stop(self, s, soc=None):
+        """Stop SoC incl. tonight's extra and, inside the export window, what the house still draws from the
+        battery between reaching the stop and the window end (so the night reserve is still there at 9 pm)."""
         stop, source = self.base_stop(s)
-        return min(100, stop + self.extra_today(s)), source
+        stop += self.extra_today(s)
+        try:
+            tail = stats.window_tail(self.db, s, soc, stop)
+        except Exception:
+            tail = 0.0
+        return min(100, stop + int(math.ceil(tail / float(s["battery_kwh"]) * 100))), source
 
     # ---------- loop ----------
     def startup(self):
@@ -141,7 +149,7 @@ class Controller:
         mode = ov["mode"] if ov else "auto"
         who = ov.get("who") or self.db.settings()["owner_name"] if ov else "Auto"
         soc, P = r["soc"], int(s["max_power"])
-        stop, _ = self.effective_stop(s)
+        stop, _ = self.effective_stop(s, soc)
         discharging = self.target is not None and self.target[0] == "discharge"
         room = soc > stop + (0 if discharging else 1)  # 1% hysteresis so it doesn't flap at the stop SoC
 
