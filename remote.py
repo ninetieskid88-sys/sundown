@@ -11,6 +11,7 @@ Config (Firebase web config + emails) is set in the dashboard: Control -> Remote
 """
 import json
 import os
+import socket
 import threading
 import time
 import traceback
@@ -105,7 +106,7 @@ def http(method, url, body=None, token=None, form=False):
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             raw = r.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
@@ -214,13 +215,19 @@ class RemoteLink:
                 if time.time() - last_clean > 3600:
                     last_clean = time.time()
                     self.cleanup()
-                self.state, self.error = "connected", None
+                self.state, self.error, self.fails = "connected", None, 0
             except Exception as e:
-                self.state, self.error = "error", friendly(e)
-                print(f"[remote] {e}", flush=True)
-                if not isinstance(e, HttpError):
-                    traceback.print_exc()
-                time.sleep(30)
+                # a dropped Wi-Fi packet / DNS blip: retry in a few seconds, only report after 3 in a row
+                blip = isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError, socket.timeout)) \
+                    and not isinstance(e, HttpError)
+                self.fails = getattr(self, "fails", 0) + 1
+                if not blip or self.fails >= 3:
+                    self.state, self.error = "error", friendly(e)
+                    print(f"[remote] {e}", flush=True)
+                    if not isinstance(e, HttpError) and not blip:
+                        traceback.print_exc()
+                time.sleep(3 if blip and self.fails < 3 else 30)
+                continue
             self.wake.wait(5)
             self.wake.clear()
 
