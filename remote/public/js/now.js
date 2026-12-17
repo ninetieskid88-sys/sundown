@@ -85,11 +85,11 @@ export function renderTonight() {
   const c = COL(), lab = slots.map(t => hhmm12(hmOf(new Date(t * 1000))));
   const past = arr => arr.map((v, k) => k <= nowI ? v : null), ahead = (arr, f = v => v) => arr.map(v => v == null ? null : f(v));
   const sets = [
-    {...line('Export', past(A.exp), c.exp, {fill: true, order: 3, group: 'Export'}), backgroundColor: c.exp + 'cc', borderWidth: 0},
+    {...line('Export to grid', past(A.exp), c.exp, {fill: true, order: 3, group: 'Export'}), backgroundColor: c.exp + 'cc', borderWidth: 0},
     {...line('_Export projected', P.exp, c.exp, {fill: true, dash: true, width: 1.5, order: 3, group: 'Export'}), backgroundColor: c.exp + '40'},
-    line('Load', past(A.load), c.load, {order: 2, group: 'Load'}),
+    line('House use', past(A.load), c.load, {order: 2, group: 'Load'}),
     line('_Load projected', P.load, c.load, {dash: true, order: 2, group: 'Load'}),
-    line('SoC', past(A.soc), c.ink, {y2: true, width: 2.2, order: 1, group: 'SoC', fmt: v => Math.round(v) + '%'}),
+    line('Battery %', past(A.soc), c.ink, {y2: true, width: 2.2, order: 1, group: 'SoC', fmt: v => Math.round(v) + '%'}),
     line('_SoC projected', P.soc, c.ink, {y2: true, width: 2.2, dash: true, order: 1, group: 'SoC', fmt: v => Math.round(v) + '%'}),
     {...line(`_Min SoC ${s.floor_soc}%`, slots.map(() => s.floor_soc), c.floor, {y2: true, width: 1, order: 4, group: 'SoC'}), borderDash: [2, 3], pointHoverRadius: 0},
   ];
@@ -103,7 +103,8 @@ export function renderTonight() {
   // summary (all figures from the hub)
   const avgN = pref('avgDays', '30');
   if (T.window && T.now_ts < T.window.end_ts && S.control_enabled) {
-    set('tn-sell', `<div class="tl">Remaining export</div><div class="tv">${kwh(m.to_sell)} · <span class="blue">${money(m.to_sell_usd, false)}</span></div><div class="ts">tonight ≈ ${kwh(T.sold_kwh + m.to_sell)} · ${money(T.sold_usd + m.to_sell_usd, false)}</div>`);
+    const win = `${hhmm12(s.window_start)}–${hhmm12(s.window_end)}`;
+    set('tn-sell', `<div class="tl">Export to grid, ${win}</div><div class="tv">${kwh(T.sold_kwh + m.to_sell)} · <span class="blue">${money(T.sold_usd + m.to_sell_usd, false)}</span></div><div class="ts">${kwh(T.sold_kwh)} so far · ${kwh(m.to_sell)} to go<br>House uses ≈ ${kwh((T.used_kwh || 0) + (m.win_load || 0))} in that time</div>`);
   } else {
     set('tn-sell', `<div class="tl">Exported tonight</div><div class="tv">${kwh(T.sold_kwh)} · <span class="blue">${money(T.sold_usd, false)}</span></div><div class="ts">${!S.control_enabled ? 'control off' : s.export_enabled === false ? 'export paused' : 'window finished'}</div>`);
   }

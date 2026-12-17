@@ -383,7 +383,7 @@ def tonight(db, s, st, profiles, now=None):
     now_i = min(n - 1, max(0, math.floor(now_f)))
     # actual: 5-min rows averaged into the slots
     acc = [{"n": 0, "load": 0.0, "exp": 0.0, "imp": 0.0, "soc": None} for _ in slots]
-    sold_k = sold_usd = night_a = 0.0
+    sold_k = sold_usd = night_a = used_k = 0.0
     rows = power(db, slots[0], now + 1, 300)
     win_day = base if at(base, s["window_start"]) >= slots[0] - 1 else base + timedelta(days=1)
     for x in rows:
@@ -401,6 +401,7 @@ def tonight(db, s, st, profiles, now=None):
         e = max(x["grid"] or 0, 0) * 300 / 3.6e6
         if s["window_start"] <= hm < s["window_end"] and d.date() == win_day.date():
             sold_k += e
+            used_k += x["load"] * 300 / 3.6e6
             sold_usd += e * rate_at(x["t"], s["export_tariffs"], s["export_default"])
         if (hm >= ns and d.date() == base.date()) or (hm < ru and d.date() > base.date()):
             night_a += x["load"] * 300 / 3.6e6
@@ -434,7 +435,7 @@ def tonight(db, s, st, profiles, now=None):
         soc = r["soc"] / 100 * C
         pj = [None] * n
         pj[now_i] = live
-        to_sell = to_sell_usd = grid_k = grid_usd = night_p = 0.0
+        to_sell = to_sell_usd = grid_k = grid_usd = night_p = win_load = 0.0
         runs_out = None
         for k in range(now_i, n - 1):
             t0, t1 = max(now, slots[k]), slots[k + 1]
@@ -482,6 +483,7 @@ def tonight(db, s, st, profiles, now=None):
                     imp = -net - dis
             in_win = s["window_start"] <= hm < s["window_end"]
             if in_win:
+                win_load += load * dt
                 to_sell += exp * dt
                 to_sell_usd += exp * dt * rate_at(t0, s["export_tariffs"], s["export_default"])
             if hm >= ns or hm < ru:
@@ -493,14 +495,14 @@ def tonight(db, s, st, profiles, now=None):
                     runs_out = t0
             pj[k + 1] = [round(load, 3), round(exp, 3), round(imp, 3), round(soc / C * 100, 1)]
         proj[key] = {**cols(pj), "days": prof["days"],
-                     "sum": {"to_sell": round(to_sell, 2), "to_sell_usd": round(to_sell_usd, 2),
+                     "sum": {"win_load": round(win_load, 2), "to_sell": round(to_sell, 2), "to_sell_usd": round(to_sell_usd, 2),
                              "grid_kwh": round(grid_k, 2), "grid_usd": round(grid_usd, 2), "runs_out": runs_out,
                              "night_kwh": round(night_a + night_p, 2), "end_soc": round(soc / C * 100, 1),
                              "spare_kwh": round(soc - floor_k, 2)}}
     wd = win_day.replace(hour=0, minute=0, second=0, microsecond=0)
     fi = lambda hm: (at(wd, hm) - slots[0]) / SLOT
     return {"t0": slots[0], "n": n, "now_f": round(now_f, 3), "now_ts": now,
-            "actual": cols(actual), "proj": proj, "sold_kwh": round(sold_k, 2), "sold_usd": round(sold_usd, 2),
+            "actual": cols(actual), "proj": proj, "sold_kwh": round(sold_k, 2), "used_kwh": round(used_k, 2), "sold_usd": round(sold_usd, 2),
             "window": {"from": fi(s["window_start"]), "to": fi(s["window_end"]),
                        "end_ts": at(wd, s["window_end"])} if ex else None,
             "night_from": ns, "night_until": ru}
