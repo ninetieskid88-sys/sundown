@@ -23,6 +23,7 @@ DEFAULTS = {
     "stop_soc": 20,             # forced discharge stops here
     "floor_soc": 20,            # mirror of the inverter's hardware floor; stop_soc can't go below
     "plan_start": "",           # first day of the current retail plan (YYYY-MM-DD): the Money tab ignores earlier days
+    "projection_start": "",     # Money projections average only nights from this day (YYYY-MM-DD): when the current export logic began
     "export_spread": True,      # spread the export over the window (battery W = budget / hours left, min the house load); off = full max_power until the stop SoC
     "max_power": 5000,          # forced discharge W (export window and manual Discharge)
     "charge_power": 5000,       # forced charge W (manual Charge)

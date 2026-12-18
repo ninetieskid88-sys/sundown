@@ -372,7 +372,7 @@ class RemoteLink:
             "settings": {k: s[k] for k in ("window_start", "window_end", "battery_kwh", "floor_soc", "stop_soc",
                                            "max_power", "export_tariffs", "export_default", "tonight_extra",
                                            "reserve_mode", "plan_name", "import_tariffs", "import_default",
-                                           "supply_daily", "plan_start", "reserve_until", "learn_nights", "reserve_buffer_kwh",
+                                           "supply_daily", "plan_start", "projection_start", "reserve_until", "learn_nights", "reserve_buffer_kwh",
                                            "export_enabled", "charge_power", "reserve_until_fixed", "morning_mode")},
             "morning": self.db.morning_info(s),             # when solar covered the load on recent mornings
             "actions": [{k: x[k] for k in ("ts", "who", "action", "why", "ok")} for x in self.db.actions(10)],

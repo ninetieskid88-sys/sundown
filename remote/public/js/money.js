@@ -18,6 +18,7 @@ export function renderMoney() {
   set('m-note', '');
   const H = historyMap(), supply = app.D.history.supply_daily ?? (app.S && app.S.settings.supply_daily) ?? 0;
   const ps = (app.S && app.S.settings && app.S.settings.plan_start) || '';     // days before the current retail plan are left out
+  const pj = ((app.S && app.S.settings && app.S.settings.projection_start) || '') > ps ? app.S.settings.projection_start : ps;   // projections average only nights run the current way
   const past = R.keys.filter(k => k <= R.today && k >= ps);
   const sum = (ks, f) => ks.reduce((a, k) => a + ((H[k] || {})[f] || 0), 0);
   const exp = sum(past, 'exp_usd'), imp = sum(past, 'imp_usd'), sup = past.length * supply, net = exp - imp - sup;
@@ -32,7 +33,7 @@ export function renderMoney() {
   set('m-win', `<div class="tl">Export window</div><div class="tv">${money(winUsd, false)}</div><div class="ts">${kwh(winK)}${winK ? ` · avg ${cents(winUsd / winK)}` : ''}</div>`);
   set('m-other', `<div class="tl">Export at other times</div><div class="tv">${money(exp - winUsd, false)}</div><div class="ts">${kwh(Math.max(0, expK - winK))}</div>`);
   // daily averages over the last 30 days with data -> projection
-  const last30 = Object.keys(H).filter(k => k >= iso(addDays(midnight(new Date()), -30)) && k >= ps && k < R.today);
+  const last30 = Object.keys(H).filter(k => k >= iso(addDays(midnight(new Date()), -30)) && k >= pj && k < R.today);
   const avgNet = last30.length ? last30.reduce((a, k) => a + (H[k].exp_usd || 0) - (H[k].imp_usd || 0) - supply, 0) / last30.length : null;
   const avgWin = last30.length ? last30.reduce((a, k) => a + (H[k].win_usd || 0), 0) / last30.length : null;
   const left = R.keys.filter(k => k > R.today).length;
