@@ -88,14 +88,18 @@ const marks = {
       if (x < area.left - 1 || x > area.right + 1) continue;
       c.strokeStyle = m.color; c.globalAlpha = .85; c.lineWidth = 1.2; c.setLineDash([3, 3]);
       c.beginPath(); c.moveTo(x, area.top); c.lineTo(x, area.bottom); c.stroke();
-      c.setLineDash([]); c.globalAlpha = 1; c.fillStyle = m.color;
-      const w = c.measureText(m.label).width, right = x + 4 + w <= area.right;
-      c.textAlign = right ? 'left' : 'right';
-      c.fillText(m.label, right ? x + 4 : x - 4, area.top + 2 + (m.row || 0) * 12);
+      c.setLineDash([]); c.globalAlpha = 1;
     }
     c.restore();
   },
 };
+/* the key under a graph for its marker lines: a short dash in the line's colour and what it is */
+export function markKey(id, list) {
+  const el = document.getElementById(id); if (!el) return;
+  const items = (list || []).filter(m => m.key);
+  el.hidden = !items.length;
+  el.innerHTML = items.map(m => `<span><i style="color:${m.color}"></i>${m.key}</span>`).join('');
+}
 /* index (fractional) of an epoch time in a sorted list of epoch times, null if outside it */
 export function fracIdx(ts, t) {
   if (ts == null || !t || t.length < 2 || ts < t[0] || ts > t[t.length - 1] + (t[1] - t[0])) return null;

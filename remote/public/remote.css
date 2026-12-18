@@ -208,3 +208,10 @@ button.modrow::after{content:'›';position:absolute;right:2px;top:50%;transform
 .sungrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;text-align:center}
 .sungrid span{display:block;font-size:11px;color:var(--ink3)}
 .sungrid b{font-size:17px;font-weight:700}
+
+.mkey{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:12px;color:var(--ink2)}
+.mkey i{display:inline-block;width:14px;height:0;border-top:2px dashed currentColor;vertical-align:middle;margin-right:6px}
+#fs .ro-grid{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+#fs .ro-head button{display:none}
+#fs .ro-i{padding:4px 8px}
+#fs .readout{margin-top:0;min-height:0}

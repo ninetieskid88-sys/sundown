@@ -1,6 +1,6 @@
 /* Usage tab: Day / Week / Month / Year graphs + totals, and the overnight draw log. */
 import {$, app, set, esc, money, kwh, tm, hhmm12, dayName, range, historyMap, pills, socTxt, iso} from './util.js';
-import {draw, opts, line, bar, COL, kwFmt, kwhFmt, hourTicks, fracIdx} from './charts.js';
+import {draw, opts, line, bar, COL, kwFmt, kwhFmt, hourTicks, fracIdx, markKey} from './charts.js';
 
 const U = {period: 'Week', offset: 0};
 const OL = {sel: null, all: false};
@@ -57,20 +57,21 @@ export function renderUsage() {
       sr = app.DAYS[date]; sun = sr && sr.sun;
       if (!sr) { app.request && app.request(date); }
     }
-    if (!sr || !sr.t) { sunCard(null); set('u-daynote', 'Loading this day from the hub.'); draw('c-uday', 'line', [], [], opts(kwFmt)); draw('c-usoc', 'line', [], [], opts(v => v + '%')); tiles({pv: 0, load: 0, exp: 0, imp: 0}); return; }
+    if (!sr || !sr.t) { sunCard(null); markKey('u-mkey', []); set('u-daynote', 'Loading this day from the hub.'); draw('c-uday', 'line', [], [], opts(kwFmt)); draw('c-usoc', 'line', [], [], opts(v => v + '%')); tiles({pv: 0, load: 0, exp: 0, imp: 0}); return; }
     set('u-daynote', sr.t.length ? '' : 'No data logged that day.');
     const lab = sr.t.map(tm);
     sunCard(sun, date === R.today);
     const mk = sun ? {list: [
-      {at: fracIdx(sun.up, sr.t), label: 'Sun up ' + tm(sun.up), color: c.sun, row: 0},
-      {at: fracIdx(sun.cover, sr.t), label: 'Powers house ' + tm(sun.cover), color: c.pv, row: 1},
-      {at: fracIdx(sun.down, sr.t), label: 'Sun down ' + tm(sun.down), color: c.sun, row: 0}]} : null;
+      {at: fracIdx(sun.up, sr.t), color: c.sun, key: 'Sun up ' + tm(sun.up)},
+      {at: fracIdx(sun.cover, sr.t), color: c.pv, key: 'Solar powers house ' + tm(sun.cover)},
+      {at: fracIdx(sun.down, sr.t), color: c.sun, key: 'Sun down ' + tm(sun.down)}]} : null;
     draw('c-uday', 'line', lab, [
       line('Solar', sr.pv.map(v => v == null ? null : v / 1000), c.pv),
       line('Load', sr.load.map(v => v == null ? null : v / 1000), c.load),
       line('Export', sr.grid.map(v => v == null ? null : Math.max(v, 0) / 1000), c.exp, {fill: true}),
       line('Import', sr.grid.map(v => v == null ? null : -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
     ], opts(kwFmt, {ticks: hourTicks(sr.t), marks: mk}));
+    markKey('u-mkey', mk && mk.list);
     draw('c-usoc', 'line', lab, [line('SoC', sr.soc, c.ink, {fmt: v => socTxt(v)})], opts(v => Math.round(v) + '%', {ymin: 0, ymax: 100, legend: false, ticks: hourTicks(sr.t)}));
     const h = historyMap()[date];
     const t = totalsFromSeries(sr);
