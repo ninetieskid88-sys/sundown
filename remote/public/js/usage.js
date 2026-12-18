@@ -92,10 +92,11 @@ export function renderUsage() {
   const tot = {pv: 0, load: 0, exp: 0, imp: 0, exp_usd: 0, imp_usd: 0, days: 0};
   buckets.forEach(b => { for (const f in tot) if (f !== 'days') tot[f] += b[f] || 0; tot.days += b.n; });
   tiles(tot, true);
+  const titles = U.period === 'Year' ? null : R.keys.map(k => dayName(k));
   const lab = buckets.map(b => b.label), v = f => buckets.map(b => b.n ? +(b[f] || 0).toFixed(2) : null);
-  draw('c-ush', 'bar', lab, [bar('Solar generated', v('pv'), c.pv), bar('Load', v('load'), c.load)], opts(kwhFmt, {xticks: U.period === 'Month' ? 8 : 12}));
+  draw('c-ush', 'bar', lab, [bar('Solar generated', v('pv'), c.pv), bar('Load', v('load'), c.load)], opts(kwhFmt, {titles, xticks: U.period === 'Month' ? 8 : 12}));
   draw('c-ugrid', 'bar', lab, [bar('Exported ↑', v('exp'), c.exp, {stack: 'g'}), bar('Imported ↓', buckets.map(b => b.n ? -(b.imp || 0) : null), c.imp, {stack: 'g'})],
-    opts(kwhFmt, {stacked: true, xticks: U.period === 'Month' ? 8 : 12}));
+    opts(kwhFmt, {titles, stacked: true, xticks: U.period === 'Month' ? 8 : 12}));
   set('u-span', U.period === 'Year' ? 'kWh a month' : 'kWh a day');
 }
 

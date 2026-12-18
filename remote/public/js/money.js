@@ -53,7 +53,7 @@ export function renderMoney() {
     if (ti >= 0) nowAt = ti + 0.5;
   }
   draw('c-money', 'bar', lab, [bar('Earned', got, c.exp, {stack: 'm'}), bar('Projected (average)', proj, c.expSoft, {stack: 'm'})],
-    opts(v => '$' + (+v).toFixed(2).replace(/\.00$/, ''), {xticks: M.period === 'Month' ? 8 : 12, now: nowAt != null ? {at: nowAt, label: 'today'} : {}, padBottom: 18}));
+    opts(v => '$' + (+v).toFixed(2).replace(/\.00$/, ''), {titles: M.period === 'Year' ? null : R.keys.map(k => dayName(k)), xticks: M.period === 'Month' ? 8 : 12, now: nowAt != null ? {at: nowAt, label: 'today'} : {}, padBottom: 18}));
   set('m-cwin', win);
   // nights table
   const rows = R.keys.filter(k => H[k] && H[k].win_kwh > 0.01).reverse().slice(0, 40);

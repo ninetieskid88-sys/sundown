@@ -74,7 +74,67 @@ const band = {
     c.restore();
   },
 };
-if (window.Chart) { Chart.register(nowLine, band); Chart.defaults.font.family = 'Inter, system-ui, sans-serif'; }
+/* ---------- scrub: slide a finger along a graph; the figures for that time show above it ---------- */
+const SEL = {};     // canvas id -> selected x index
+const partnerOf = cv => cv.dataset.with || null;
+const masterOf = cv => cv.id && document.querySelector(`canvas[data-with="${cv.id}"]`);
+function readout(chart) {
+  const cv = chart.canvas;
+  if (masterOf(cv)) { const m = CHARTS[masterOf(cv).id]; if (m) readout(m); return; }
+  const box = cv.parentElement;
+  let el = box.previousElementSibling;
+  if (!el || !el.classList.contains('readout')) {
+    el = document.createElement('div'); el.className = 'readout';
+    box.parentElement.insertBefore(el, box);
+  }
+  const i = SEL[cv.id];
+  if (i == null || i >= chart.data.labels.length) {
+    delete SEL[cv.id];
+    el.innerHTML = '<div class="ro-hint">Slide along the graph to see the figures</div>';
+    return;
+  }
+  const charts = [chart, partnerOf(cv) && CHARTS[partnerOf(cv)]].filter(Boolean);
+  const rows = new Map(); let forecast = false;
+  charts.forEach(ch => ch.data.datasets.forEach(d => {
+    const g = grp(d), v = d.data[i];
+    if (d.hidden || /^_Min/.test(d.label) || v == null || rows.has(g)) return;
+    const named = ch.data.datasets.find(x => grp(x) === g && !/^_/.test(x.label)) || d;
+    if (/^_/.test(d.label)) forecast = true;
+    const fmt = d.fmt || ch.canvas.$scrub.fmt;
+    rows.set(g, `<div class="ro-i"><i style="background:${d.borderColor || d.backgroundColor}"></i><span>${named.label}</span><b>${fmt(v)}</b></div>`);
+  }));
+  el.innerHTML = `<div class="ro-head"><b>${(cv.$scrub.titles || chart.data.labels)[i]}</b>${forecast ? '<span>forecast</span>' : ''}<button type="button" aria-label="Clear">✕</button></div>
+    <div class="ro-grid">${[...rows.values()].join('') || '<div class="ro-hint">No readings at this time</div>'}</div>`;
+  el.querySelector('button').onclick = () => select(chart, null);
+}
+function select(chart, i) {
+  const cv = chart.canvas, other = masterOf(cv) ? CHARTS[masterOf(cv).id] : CHARTS[partnerOf(cv)];
+  [chart, other].forEach(ch => {
+    if (!ch) return;
+    if (i == null) delete SEL[ch.canvas.id]; else SEL[ch.canvas.id] = i;
+    if (ch !== chart) ch.draw();
+  });
+  if (i == null) chart.draw();
+  readout(chart);
+}
+const scrub = {
+  id: 'scrub',
+  afterUpdate: chart => readout(chart),
+  afterEvent(chart, args) {
+    const e = args.event;
+    if (e.type === 'mouseout' || e.x == null || !args.inChartArea) return;
+    const n = chart.data.labels.length; if (!n) return;
+    const i = Math.max(0, Math.min(n - 1, Math.round(chart.scales.x.getValueForPixel(e.x))));
+    if (SEL[chart.canvas.id] !== i) { select(chart, i); args.changed = true; }
+  },
+  afterDatasetsDraw(chart) {
+    const i = SEL[chart.canvas.id]; if (i == null) return;
+    const x = chart.scales.x.getPixelForValue(i), a = chart.chartArea, c = chart.ctx;
+    c.save(); c.strokeStyle = COL().mute; c.lineWidth = 1.5;
+    c.beginPath(); c.moveTo(x, a.top); c.lineTo(x, a.bottom); c.stroke(); c.restore();
+  },
+};
+if (window.Chart) { Chart.register(nowLine, band, scrub); Chart.defaults.font.family = 'Inter, system-ui, sans-serif'; }
 
 export function opts(yfmt, o = {}) {
   const ink2 = css('--ink2'), ink3 = css('--ink3'), grid = css('--grid') || '#EEF0F3';
@@ -85,9 +145,7 @@ export function opts(yfmt, o = {}) {
       legend: {display: o.legend !== false, position: 'top', align: 'start',
         labels: {usePointStyle: true, pointStyle: 'rectRounded', boxWidth: 9, boxHeight: 9, color: ink2, font: {family: FONT, size: 11.5},
           filter: it => !/^_/.test(it.text)}, onClick: legendClick},
-      tooltip: {backgroundColor: css('--tip') || '#111827', padding: 10, cornerRadius: 8, titleFont: {family: FONT}, bodyFont: {family: FONT},
-        filter: it => it.parsed.y != null && !/^_/.test(it.dataset.label),
-        callbacks: {label: c => ` ${c.dataset.label}: ${(c.dataset.fmt || yfmt)(c.parsed.y)}`}},
+      tooltip: {enabled: false},      // figures show above the graph instead (scrub)
       nowLine: o.now || {}, band: o.band || {},
     },
     scales: {
@@ -98,6 +156,7 @@ export function opts(yfmt, o = {}) {
         ticks: {color: ink3, maxTicksLimit: 5, font: {family: FONT, size: 10.5}, callback: v => yfmt(v, true)}},
     },
   };
+  r.$scrub = {fmt: yfmt, titles: o.titles};
   if (o.y2) r.scales.y2 = {position: 'right', min: 0, max: 100, grid: {display: false}, border: {display: false},
     ticks: {color: ink3, maxTicksLimit: 5, font: {family: FONT, size: 10.5}, callback: v => v + '%'}};
   return r;
@@ -109,6 +168,7 @@ export function draw(id, type, labels, datasets, options) {
   const key = el.dataset.key || id, h = hid(key);
   if (!el.dataset.key) LAST[id] = [type, labels, datasets, options];
   datasets.forEach(d => { d.hidden = h.has(grp(d)); });
+  el.$scrub = options.$scrub;
   const c = CHARTS[id];
   if (c && c.config.type === type && c.canvas === el) {
     c.data.labels = labels; c.data.datasets = datasets; c.options = options;
