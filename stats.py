@@ -9,7 +9,7 @@ LT = "'unixepoch', 'localtime'"
 HM = f"strftime('%H:%M', ts, {LT})"
 DOW = f"strftime('%w', ts, {LT})"  # 0 = Sunday
 FMT = {"hour": "%H", "day": "%Y-%m-%d", "month": "%Y-%m"}
-ZERO = {"exp": 0, "imp": 0, "exp_usd": 0, "imp_usd": 0, "pv": 0, "load": 0, "chg": 0, "dis": 0, "secs": 0}
+ZERO = {"exp": 0, "imp": 0, "exp_usd": 0, "imp_usd": 0, "pv": 0, "load": 0, "chg": 0, "dis": 0, "secs": 0, "saved_usd": 0}
 _T = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -146,6 +146,7 @@ def energy(db, a, b, bucket, s):
           SUM(MAX(-grid, 0) * {DT}) / 3.6e6 AS imp,
           SUM(MAX(grid, 0) * {DT} * {er}) / 3.6e6 AS exp_usd,
           SUM(MAX(-grid, 0) * {DT} * {ir}) / 3.6e6 AS imp_usd,
+          SUM(MAX(MAX(load, 0) - MAX(-grid, 0), 0) * {DT} * {ir}) / 3.6e6 AS saved_usd,
           SUM(MAX(pv, 0) * {DT}) / 3.6e6 AS pv,
           SUM(MAX(load, 0) * {DT}) / 3.6e6 AS load,
           SUM(MAX(bat, 0) * {DT}) / 3.6e6 AS chg,
@@ -165,6 +166,7 @@ def energy(db, a, b, bucket, s):
     tot["supply_usd"] = supply_days(a, b) * s["supply_daily"]
     tot["supply_days"] = supply_days(a, b)
     tot["net_usd"] = tot["exp_usd"] - tot["imp_usd"] - tot["supply_usd"]
+    tot["gain_usd"] = tot["net_usd"] + tot["saved_usd"]       # plus the import avoided by running the house on solar/battery
     tot["export_by"] = _breakdown(db, a, b, s["export_tariffs"], s["export_default"], +1)
     tot["import_by"] = _breakdown(db, a, b, s["import_tariffs"], s["import_default"], -1)
     return {"bucket": bucket, "buckets": buckets, "total": tot}

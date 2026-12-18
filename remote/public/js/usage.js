@@ -26,6 +26,13 @@ function totalsFromSeries(sr) {
   return t;
 }
 
+function gain(t) {
+  const net = (t.exp_usd || 0) - (t.imp_usd || 0) - (t.supply_usd || 0), saved = t.saved_usd, tot = net + (saved || 0);
+  const cls = v => v >= -0.005 ? 'blue' : 'orange';
+  return `<div class="tile"><div class="tl">Net gain</div><div class="tv ${cls(net)}">${money(net)}</div><div class="ts">${money(t.exp_usd, false)} export − ${money(t.imp_usd, false)} import − ${money(t.supply_usd, false)} supply</div></div>
+    <div class="tile"><div class="tl">Total gain</div>${saved == null ? '<div class="tv">–</div><div class="ts">needs a hub update</div>' : `<div class="tv ${cls(tot)}">${money(tot)}</div><div class="ts">net + ${money(saved, false)} import avoided by running on solar and battery</div>`}</div>`;
+}
+
 function tiles(t, usd) {
   const ss = t.load > 0 ? Math.max(0, Math.min(1, 1 - t.imp / t.load)) : null;
   const su = t.pv > 0 ? Math.max(0, Math.min(1, (t.pv - t.exp) / t.pv)) : null;
@@ -35,6 +42,7 @@ function tiles(t, usd) {
     <div class="tile"><div class="tl">Load</div><div class="tv">${kwh(t.load)}</div>${t.days > 1 ? `<div class="ts">avg ${(t.load / t.days).toFixed(1)} a day</div>` : ''}</div>
     <div class="tile tblue"><div class="tl">Exported</div><div class="tv">${kwh(t.exp)}</div>${usd ? `<div class="ts">${money(t.exp_usd, false)} earnings</div>` : ''}</div>
     <div class="tile torange"><div class="tl">Imported</div><div class="tv">${kwh(t.imp)}</div>${usd ? `<div class="ts">${money(t.imp_usd, false)} cost</div>` : ''}</div>
+    ${usd && t.supply_usd != null ? gain(t) : ''}
     <div class="plain"><div class="tl">Self-sufficiency</div>${meter(ss, 'of load supplied by solar and battery')}</div>
     <div class="plain"><div class="tl">Self-consumption</div>${meter(su, 'of solar used on site, the rest exported')}</div>`);
 }
@@ -77,7 +85,8 @@ export function renderUsage() {
     const t = totalsFromSeries(sr);
     // today: the live running totals from the hub (the history doc is only refreshed every 30 min)
     const live = date === R.today && app.S && app.S.today ? app.S.today : null;
-    tiles(live ? {...t, ...(h || {}), ...live, days: 1} : h ? {...t, ...h, days: 1} : {...t, days: 1}, !!(h || live));
+    const sup = app.D.history ? app.D.history.supply_daily : null;
+    tiles(live ? {...t, ...(h || {}), ...live, days: 1} : h ? {...t, ...h, supply_usd: sup, days: 1} : {...t, days: 1}, !!(h || live));
     return;
   }
   $('u-daycard').hidden = true; $('u-barcards').hidden = false;
@@ -89,15 +98,16 @@ export function renderUsage() {
     buckets = Array.from({length: 12}, (_, m) => {
       const pre = `${R.a.getFullYear()}-${String(m + 1).padStart(2, '0')}`;
       const ks = Object.keys(H).filter(k => k.startsWith(pre));
-      const b = {label: new Date(R.a.getFullYear(), m, 1).toLocaleDateString('en-AU', {month: 'short'}), pv: 0, load: 0, exp: 0, imp: 0, exp_usd: 0, imp_usd: 0, n: ks.length};
-      ks.forEach(k => { for (const f of ['pv', 'load', 'exp', 'imp', 'exp_usd', 'imp_usd']) b[f] += H[k][f] || 0; });
+      const b = {label: new Date(R.a.getFullYear(), m, 1).toLocaleDateString('en-AU', {month: 'short'}), pv: 0, load: 0, exp: 0, imp: 0, exp_usd: 0, imp_usd: 0, saved_usd: 0, n: ks.length};
+      ks.forEach(k => { for (const f of ['pv', 'load', 'exp', 'imp', 'exp_usd', 'imp_usd', 'saved_usd']) b[f] += H[k][f] || 0; });
       return b;
     });
   } else {
     buckets = R.keys.map(k => ({label: U.period === 'Week' ? dayName(k, {weekday: 'short'}) : String(+k.slice(8)), key: k, ...(H[k] || {}), n: H[k] ? 1 : 0}));
   }
-  const tot = {pv: 0, load: 0, exp: 0, imp: 0, exp_usd: 0, imp_usd: 0, days: 0};
+  const tot = {pv: 0, load: 0, exp: 0, imp: 0, exp_usd: 0, imp_usd: 0, saved_usd: 0, days: 0};
   buckets.forEach(b => { for (const f in tot) if (f !== 'days') tot[f] += b[f] || 0; tot.days += b.n; });
+  tot.supply_usd = tot.days * (app.D.history.supply_daily || 0);
   tiles(tot, true);
   const titles = U.period === 'Year' ? null : R.keys.map(k => dayName(k));
   const lab = buckets.map(b => b.label), v = f => buckets.map(b => b.n ? +(b[f] || 0).toFixed(2) : null);

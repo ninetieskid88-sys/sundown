@@ -367,7 +367,7 @@ class RemoteLink:
             "control_enabled": st["control_enabled"], "override": st["override"], "in_window": st["in_window"],
             "reserve": st["reserve"],
             "tonight_chart": self.tonight_chart(s, st),     # worked out here; the page only draws it
-            "today": {k: round(float(t[k]), 4) for k in ("exp", "imp", "exp_usd", "imp_usd", "pv", "load", "supply_usd", "net_usd")},
+            "today": {k: round(float(t[k]), 4) for k in ("exp", "imp", "exp_usd", "imp_usd", "pv", "load", "supply_usd", "net_usd", "saved_usd", "gain_usd")},
             "tonight": {k: n.get(k) for k in ("kwh", "usd", "soc_start", "soc_end")},
             "settings": {k: s[k] for k in ("window_start", "window_end", "battery_kwh", "floor_soc", "stop_soc",
                                            "max_power", "export_tariffs", "export_default", "tonight_extra",
@@ -474,7 +474,7 @@ class RemoteLink:
         a = a0 - 399 * 86400
         e = stats.energy(self.db, a, b, "day", s)["buckets"]
         n = {r["d"]: r for r in stats.nightly(self.db, a, b, s)}
-        f = ("exp", "imp", "exp_usd", "imp_usd", "pv", "load", "chg", "dis")
+        f = ("exp", "imp", "exp_usd", "imp_usd", "saved_usd", "pv", "load", "chg", "dis")
         have = [x for x in e if x["secs"]]
         days = {"d": [x["k"] for x in have], **{k: [round(x[k] or 0, 3) for x in have] for k in f},
                 "hours": [round(x["secs"] / 3600, 1) for x in have],
