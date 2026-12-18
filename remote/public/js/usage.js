@@ -26,13 +26,6 @@ function totalsFromSeries(sr) {
   return t;
 }
 
-function gain(t) {
-  const net = (t.exp_usd || 0) - (t.imp_usd || 0) - (t.supply_usd || 0), saved = t.saved_usd, tot = net + (saved || 0);
-  const cls = v => v >= -0.005 ? 'blue' : 'orange';
-  return `<div class="tile"><div class="tl">Net gain</div><div class="tv ${cls(net)}">${money(net)}</div><div class="ts">${money(t.exp_usd, false)} export − ${money(t.imp_usd, false)} import − ${money(t.supply_usd, false)} supply</div></div>
-    <div class="tile"><div class="tl">Total gain</div>${saved == null ? '<div class="tv">–</div><div class="ts">needs a hub update</div>' : `<div class="tv ${cls(tot)}">${money(tot)}</div><div class="ts">net + ${money(saved, false)} import avoided by running on solar and battery</div>`}</div>`;
-}
-
 function tiles(t, usd) {
   const ss = t.load > 0 ? Math.max(0, Math.min(1, 1 - t.imp / t.load)) : null;
   const su = t.pv > 0 ? Math.max(0, Math.min(1, (t.pv - t.exp) / t.pv)) : null;
@@ -42,7 +35,6 @@ function tiles(t, usd) {
     <div class="tile"><div class="tl">Load</div><div class="tv">${kwh(t.load)}</div>${t.days > 1 ? `<div class="ts">avg ${(t.load / t.days).toFixed(1)} a day</div>` : ''}</div>
     <div class="tile tblue"><div class="tl">Exported</div><div class="tv">${kwh(t.exp)}</div>${usd ? `<div class="ts">${money(t.exp_usd, false)} earnings</div>` : ''}</div>
     <div class="tile torange"><div class="tl">Imported</div><div class="tv">${kwh(t.imp)}</div>${usd ? `<div class="ts">${money(t.imp_usd, false)} cost</div>` : ''}</div>
-    ${usd && t.supply_usd != null ? gain(t) : ''}
     <div class="plain"><div class="tl">Self-sufficiency</div>${meter(ss, 'of load supplied by solar and battery')}</div>
     <div class="plain"><div class="tl">Self-consumption</div>${meter(su, 'of solar used on site, the rest exported')}</div>`);
 }
