@@ -301,8 +301,10 @@ class Controller:
         if r["ts"] - self.last_log >= self.log_every:
             n = self.acc["n"]
             avg = {**r, **{k: round(self.acc[k] / n) for k in ("pv", "load", "grid", "bat")}}
-            # cap dt so an outage doesn't get counted as if the last power ran the whole time
-            dt = min(r["ts"] - self.last_log, n * self.poll * 2, 300) if self.last_log else n * self.poll
+            # dt = time since the last row, so kWh adds up even when some polls failed (the inverter dongle often
+            # answers "busy"); a real outage (> 2 min) is capped so the last power isn't counted for the whole gap
+            gap = r["ts"] - self.last_log if self.last_log else 0
+            dt = gap if 0 < gap <= 120 else (min(gap, n * self.poll * 2, 300) if gap else n * self.poll)
             self.db.add_reading(avg, describe(target), round(dt, 1))
             self.last_log = r["ts"]
             self.acc = dict.fromkeys(self.acc, 0)
