@@ -1,5 +1,5 @@
 /* Money tab: net for the period, export-window earnings per night (+ projected rest of month), nights table. */
-import {$, app, set, money, kwh, cents, dayName, range, historyMap, pills, addDays, iso, midnight} from './util.js';
+import {$, app, set, money, kwh, cents, dayName, range, historyMap, pills, addDays, iso, midnight, pref} from './util.js';
 import {draw, opts, bar, COL} from './charts.js';
 
 const M = {period: 'Month', offset: 0};
@@ -54,6 +54,11 @@ export function renderMoney() {
     proj = R.keys.map(k => k > R.today && avgWin != null ? +avgWin.toFixed(2) : null);
     const ti = R.keys.indexOf(R.today);
     if (ti >= 0) nowAt = ti + 0.5;
+    // today while the export window is still to come or running: earned so far + what the hub expects for the rest of tonight
+    const T = app.S && app.S.tonight_chart, P = T && T.proj && T.proj['d' + pref('avgDays', '30')];
+    if (ti >= 0 && T && P && T.window && T.now_ts < T.window.end_ts && P.sum && P.sum.to_sell_usd != null) {
+      got[ti] = +(T.sold_usd || 0).toFixed(2); proj[ti] = +P.sum.to_sell_usd.toFixed(2);
+    }
   }
   draw('c-money', 'bar', lab, [bar('Earned', got, c.exp, {stack: 'm'}), bar('Projected (average)', proj, c.expSoft, {stack: 'm'})],
     opts(v => '$' + (+v).toFixed(2).replace(/\.00$/, ''), {titles: M.period === 'Year' ? null : R.keys.map(k => dayName(k)), xticks: M.period === 'Month' ? 8 : 12, now: nowAt != null ? {at: nowAt, label: 'today'} : {}, padBottom: 18}));
