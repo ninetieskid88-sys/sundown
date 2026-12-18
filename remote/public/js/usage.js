@@ -1,6 +1,6 @@
 /* Usage tab: Day / Week / Month / Year graphs + totals, and the overnight draw log. */
 import {$, app, set, esc, money, kwh, tm, hhmm12, dayName, range, historyMap, pills, socTxt, iso} from './util.js';
-import {draw, opts, line, bar, COL, kwFmt, kwhFmt, hourTicks} from './charts.js';
+import {draw, opts, line, bar, COL, kwFmt, kwhFmt, hourTicks, fracIdx} from './charts.js';
 
 const U = {period: 'Week', offset: 0};
 const OL = {sel: null, all: false};
@@ -48,23 +48,29 @@ export function renderUsage() {
   if (U.period === 'Day') {
     $('u-daycard').hidden = false; $('u-barcards').hidden = true;
     const date = R.keys[0];
-    let sr = null;
+    let sr = null, sun = null;
     if (date === R.today) {
+      sun = app.D.recent && app.D.recent.sun;
       const rec = app.D.recent; const a = R.a / 1000;
       if (rec) { const keep = rec.t.map((t, i) => t >= a ? i : -1).filter(i => i >= 0); sr = {}; for (const k in rec) if (Array.isArray(rec[k])) sr[k] = keep.map(i => rec[k][i]); }
     } else {
-      sr = app.DAYS[date];
+      sr = app.DAYS[date]; sun = sr && sr.sun;
       if (!sr) { app.request && app.request(date); }
     }
-    if (!sr || !sr.t) { set('u-daynote', 'Loading this day from the hub.'); draw('c-uday', 'line', [], [], opts(kwFmt)); draw('c-usoc', 'line', [], [], opts(v => v + '%')); tiles({pv: 0, load: 0, exp: 0, imp: 0}); return; }
+    if (!sr || !sr.t) { sunCard(null); set('u-daynote', 'Loading this day from the hub.'); draw('c-uday', 'line', [], [], opts(kwFmt)); draw('c-usoc', 'line', [], [], opts(v => v + '%')); tiles({pv: 0, load: 0, exp: 0, imp: 0}); return; }
     set('u-daynote', sr.t.length ? '' : 'No data logged that day.');
     const lab = sr.t.map(tm);
+    sunCard(sun, date === R.today);
+    const mk = sun ? {list: [
+      {at: fracIdx(sun.up, sr.t), label: 'Sun up ' + tm(sun.up), color: c.sun, row: 0},
+      {at: fracIdx(sun.cover, sr.t), label: 'Powers house ' + tm(sun.cover), color: c.pv, row: 1},
+      {at: fracIdx(sun.down, sr.t), label: 'Sun down ' + tm(sun.down), color: c.sun, row: 0}]} : null;
     draw('c-uday', 'line', lab, [
       line('Solar', sr.pv.map(v => v == null ? null : v / 1000), c.pv),
       line('Load', sr.load.map(v => v == null ? null : v / 1000), c.load),
       line('Export', sr.grid.map(v => v == null ? null : Math.max(v, 0) / 1000), c.exp, {fill: true}),
       line('Import', sr.grid.map(v => v == null ? null : -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
-    ], opts(kwFmt, {ticks: hourTicks(sr.t)}));
+    ], opts(kwFmt, {ticks: hourTicks(sr.t), marks: mk}));
     draw('c-usoc', 'line', lab, [line('SoC', sr.soc, c.ink, {fmt: v => socTxt(v)})], opts(v => Math.round(v) + '%', {ymin: 0, ymax: 100, legend: false, ticks: hourTicks(sr.t)}));
     const h = historyMap()[date];
     const t = totalsFromSeries(sr);
@@ -153,4 +159,29 @@ function openNight(i, quiet) {
     line('Import', sr.grid.map(v => v == null ? null : -Math.max(-v, 0) / 1000), c.imp, {fill: true}),
   ], opts(kwFmt, {ticks: hourTicks(sr.t)}));
   if (!quiet) $('ol-day').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+}
+
+/* ---------- sun card: arc from sun up to sun down, with the time solar started covering the house ---------- */
+function sunCard(sun, isToday) {
+  const el = $('u-sun'); if (!el) return;
+  if (!sun || !sun.up) { el.hidden = true; return; }
+  el.hidden = false;
+  const c = COL(), W = 320, X0 = 24, X1 = 296, YB = 66, H = 54;
+  const end = sun.down || (isToday ? Math.max(Date.now() / 1000, sun.up + 3600) : sun.up + 3600);
+  const fr = t => Math.max(0, Math.min(1, (t - sun.up) / (sun.down ? sun.down - sun.up : 14 * 3600)));
+  const pt = f => [X0 + (X1 - X0) * f, YB - H * Math.sin(Math.PI * f)];
+  const path = Array.from({length: 41}, (_, i) => pt(i / 40).map(v => v.toFixed(1)).join(',')).join(' ');
+  const dot = (f, col) => { const [x, y] = pt(f); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${col}" stroke="#fff" stroke-width="2"/>`; };
+  const now = isToday && !sun.down ? Date.now() / 1000 : null;
+  const span = sun.down ? sun.down - sun.up : now ? now - sun.up : 0;
+  const dur = span ? `${Math.floor(span / 3600)} h ${Math.round(span % 3600 / 60)} min of solar${sun.down ? '' : ' so far'}` : '';
+  el.innerHTML = `<div class="row"><span class="h2">Sun</span><span class="sub">${dur}</span></div>
+    <svg viewBox="0 0 ${W} 84" width="100%" role="img" aria-label="Sun up ${tm(sun.up)}, sun down ${sun.down ? tm(sun.down) : 'not yet'}">
+      <line x1="10" y1="${YB}" x2="${W - 10}" y2="${YB}" stroke="${c.mute}" stroke-width="1"/>
+      <polyline points="${path}" fill="none" stroke="${c.sun}" stroke-width="2.5" stroke-linecap="round" opacity=".55"/>
+      ${dot(0, c.sun)}${sun.cover ? dot(fr(sun.cover), c.pv) : ''}${sun.down ? dot(1, c.sun) : ''}${now ? dot(fr(now), c.ink) : ''}
+    </svg>
+    <div class="sungrid"><div><span>Sun up</span><b>${tm(sun.up)}</b></div>
+      <div><span>Solar powers the house</span><b>${sun.cover ? tm(sun.cover) : '–'}</b></div>
+      <div><span>Sun down</span><b>${sun.down ? tm(sun.down) : '–'}</b></div></div>`;
 }

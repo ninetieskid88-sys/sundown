@@ -1,7 +1,7 @@
 /* Chart.js helpers (same look as the PC dashboard) + a NOW-line plugin. Chart.js is loaded globally. */
 const COLS = {
-  light: {load: '#6d28d9', loadSoft: '#B9A4EC', ink: '#111827', pv: '#00b894', exp: '#257de0', expSoft: '#DBEAFE', imp: '#f47230', mute: '#9CA3AF', floor: '#C2410C', band: '#EFF6FF'},
-  dark: {load: '#9575ec', loadSoft: '#4B3A7A', ink: '#E6E8EB', pv: '#12ad86', exp: '#3d8fe8', expSoft: '#173055', imp: '#ea7434', mute: '#6B7280', floor: '#F59052', band: '#122036'},
+  light: {load: '#6d28d9', loadSoft: '#B9A4EC', ink: '#111827', pv: '#00b894', exp: '#257de0', expSoft: '#DBEAFE', imp: '#f47230', mute: '#9CA3AF', floor: '#C2410C', band: '#EFF6FF', sun: '#E69A00'},
+  dark: {load: '#9575ec', loadSoft: '#4B3A7A', ink: '#E6E8EB', pv: '#12ad86', exp: '#3d8fe8', expSoft: '#173055', imp: '#ea7434', mute: '#6B7280', floor: '#F59052', band: '#122036', sun: '#F2B233'},
 };
 export const COL = () => COLS[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'];
 const FONT = 'Inter, system-ui, sans-serif';
@@ -74,6 +74,34 @@ const band = {
     c.restore();
   },
 };
+/* vertical markers (sun up / solar covers the house / sun down): o.list = [{at: fractional x index, label, color, row}] */
+const marks = {
+  id: 'marks',
+  afterDatasetsDraw(chart, args, o) {
+    if (!o || !o.list || !o.list.length) return;
+    const xs = chart.scales.x, area = chart.chartArea, n = chart.data.labels.length, c = chart.ctx;
+    c.save(); c.font = '600 10px Inter, sans-serif'; c.textBaseline = 'top';
+    for (const m of o.list) {
+      if (m.at == null) continue;
+      const i = Math.max(0, Math.min(n - 1, Math.floor(m.at))), f = m.at - i;
+      const p0 = xs.getPixelForValue(i), p1 = i + 1 < n ? xs.getPixelForValue(i + 1) : p0, x = p0 + (p1 - p0) * f;
+      if (x < area.left - 1 || x > area.right + 1) continue;
+      c.strokeStyle = m.color; c.globalAlpha = .85; c.lineWidth = 1.2; c.setLineDash([3, 3]);
+      c.beginPath(); c.moveTo(x, area.top); c.lineTo(x, area.bottom); c.stroke();
+      c.setLineDash([]); c.globalAlpha = 1; c.fillStyle = m.color;
+      const w = c.measureText(m.label).width, right = x + 4 + w <= area.right;
+      c.textAlign = right ? 'left' : 'right';
+      c.fillText(m.label, right ? x + 4 : x - 4, area.top + 2 + (m.row || 0) * 12);
+    }
+    c.restore();
+  },
+};
+/* index (fractional) of an epoch time in a sorted list of epoch times, null if outside it */
+export function fracIdx(ts, t) {
+  if (ts == null || !t || t.length < 2 || ts < t[0] || ts > t[t.length - 1] + (t[1] - t[0])) return null;
+  let i = 0; while (i + 1 < t.length && t[i + 1] <= ts) i++;
+  return i + (i + 1 < t.length ? (ts - t[i]) / (t[i + 1] - t[i]) : 0);
+}
 /* ---------- scrub: slide a finger along a graph; the figures for that time show above it ---------- */
 const SEL = {};     // canvas id -> selected x index
 const partnerOf = cv => cv.dataset.with || null;
@@ -134,7 +162,7 @@ const scrub = {
     c.beginPath(); c.moveTo(x, a.top); c.lineTo(x, a.bottom); c.stroke(); c.restore();
   },
 };
-if (window.Chart) { Chart.register(nowLine, band, scrub); Chart.defaults.font.family = 'Inter, system-ui, sans-serif'; }
+if (window.Chart) { Chart.register(nowLine, band, marks, scrub); Chart.defaults.font.family = 'Inter, system-ui, sans-serif'; }
 
 export function opts(yfmt, o = {}) {
   const ink2 = css('--ink2'), ink3 = css('--ink3'), grid = css('--grid') || '#EEF0F3';
@@ -146,7 +174,7 @@ export function opts(yfmt, o = {}) {
         labels: {usePointStyle: true, pointStyle: 'rectRounded', boxWidth: 9, boxHeight: 9, color: ink2, font: {family: FONT, size: 11.5},
           filter: it => !/^_/.test(it.text)}, onClick: legendClick},
       tooltip: {enabled: false},      // figures show above the graph instead (scrub)
-      nowLine: o.now || {}, band: o.band || {},
+      nowLine: o.now || {}, band: o.band || {}, marks: o.marks || {},
     },
     scales: {
       x: {stacked: !!o.stacked, grid: {display: false}, border: {display: false},

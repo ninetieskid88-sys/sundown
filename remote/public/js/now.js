@@ -1,6 +1,7 @@
 /* Now tab: live picture, plain-English status, Tonight projection (actual up to now, projected after). */
 import {$, app, set, money, kwh, hhmm12, at, pref, pills, invStale, esc, tm, canControl} from './util.js';
 import {draw, opts, line, COL, kwFmt, hourTicks} from './charts.js';
+
 import {mountScene, updateScene} from './scene.js';
 
 const AVGS = [[7, '7 d'], [30, '30 d'], [90, '90 d'], [180, '180 d'], [365, '1 y']];
@@ -99,6 +100,8 @@ export function renderTonight() {
   const ytop = Math.max(2, Math.ceil(Math.max(0, ...kws) * 1.1)), ybot = -Math.ceil(Math.max(0, ...imps) * 1.1 * 2) / 2;
   draw('c-tonight', 'line', lab, sets, opts(kwFmt, {y2: true, ymin: ybot < -0.01 ? ybot : -1, ymax: ytop, padBottom: 18, ticks: hourTicks(slots), xticks: 40,
     now: {at: T.now_f, label: new Date(T.now_ts * 1000).toLocaleTimeString('en-AU', {hour: 'numeric', minute: '2-digit'}).replace(/\s?[ap]m/i, '')},
+    marks: (() => { const sd = app.D.recent && app.D.recent.sun && app.D.recent.sun.down; if (!sd) return null;
+      const at = (sd - T.t0) / SLOT; return at > 0 && at < n ? {list: [{at, label: 'Sun down ' + tm(sd), color: c.sun, row: 1}]} : null; })(),
     band: T.window ? {from: T.window.from, to: T.window.to, label: `export ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}`} : null, legend: true}));
   // summary (all figures from the hub)
   const avgN = pref('avgDays', '30');

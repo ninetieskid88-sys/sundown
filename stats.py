@@ -509,6 +509,34 @@ def tonight(db, s, st, profiles, now=None):
 
 
 # ---------- morning: when solar covers the house again (the end of "overnight") ----------
+def sun_times(db, a, b, now=None):
+    """Sun for one day from the logged solar: up = solar first at 50 W or more for 15 min, covers = solar first
+    at or above the house load for 15 min, down = solar last at 50 W or more (only once it has stayed below that for
+    30 min after 3 pm). Epoch seconds or None. Worked out here on the hub, the phone only draws it."""
+    now = now or time.time()
+    rows = power(db, a, b, 300)
+
+    def first_run(ok):
+        run = []
+        for r in rows:
+            if ok(r) and (not run or r["t"] - run[-1] == 300):
+                run.append(r["t"])
+                if len(run) == 3:
+                    return run[0]
+            else:
+                run = [r["t"]] if ok(r) else []
+        return None
+    up = first_run(lambda r: (r["pv"] or 0) >= 50)
+    cover = first_run(lambda r: r["pv"] is not None and r["load"] is not None and r["pv"] >= max(r["load"], 50))
+    down = None
+    good = [r["t"] for r in rows if (r["pv"] or 0) >= 50]
+    if up and good:
+        last = good[-1] + 300
+        if b <= now or (now - last > 1800 and datetime.fromtimestamp(now).hour >= 15):
+            down = last
+    return {"up": up, "cover": cover, "down": down}
+
+
 def mornings(db, days=30):
     """Each morning in the last `days`: the first time PV stayed at or above the house load for 15 minutes
     (03:00-12:00, 5-min averages). [{"d": "YYYY-MM-DD", "m": minutes after midnight}], oldest first."""

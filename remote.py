@@ -39,6 +39,7 @@ DAY_EVERY = 300
 DAY_KEEP = 400
 DAY_BACKFILL = 90
 DAY_PER_RUN = 10
+SUN_SINCE = 1797594022      # day docs written before this have no sun times: rewrite them
 VIEWER_CMDS = ("refresh", "day")   # commands view-only accounts may send
 MAX_AGE = 120          # commands older than this are ignored (PC was offline when it was sent)
 CMD_TYPES = ("control", "override", "tonight", "export", "share", "update", "module")
@@ -445,7 +446,9 @@ class RemoteLink:
     def push_recent(self):
         """Last 31 h at 5 min: today's Usage day view and the actual part of the Tonight chart (noon -> 7 am)."""
         b = time.time()
-        self.put("recent", self.series(stats.power(self.db, b - 31 * 3600, b + 60, 300)))
+        d0 = datetime.fromtimestamp(b).replace(hour=0, minute=0, second=0, microsecond=0)
+        self.put("recent", {**self.series(stats.power(self.db, b - 31 * 3600, b + 60, 300)),
+                            "sun": stats.sun_times(self.db, d0.timestamp(), (d0 + timedelta(days=1)).timestamp(), b)})
 
     def profiles(self):
         """House load per half hour over 7/30/90/180/365 days, refreshed hourly."""
@@ -485,7 +488,7 @@ class RemoteLink:
         d = datetime.strptime(date, "%Y-%m-%d")
         a = d.timestamp()
         b = (d + timedelta(days=1)).timestamp()
-        self.put("day_" + date, {"date": date, **self.series(stats.power(self.db, a, b, 300))})
+        self.put("day_" + date, {"date": date, **self.series(stats.power(self.db, a, b, 300)), "sun": stats.sun_times(self.db, a, b)})
 
     def list_days(self):
         """{date: pc_ts} of the data/day_<date> docs already in Firestore."""
@@ -516,7 +519,7 @@ class RemoteLink:
             d = today - timedelta(days=1)
             while first and d.timestamp() >= first - 86400 and (today - d).days <= DAY_BACKFILL:
                 date = d.strftime("%Y-%m-%d")
-                if self.days.get(date, 0) < (d + timedelta(days=1)).timestamp():   # missing, or written before the day ended
+                if self.days.get(date, 0) < max((d + timedelta(days=1)).timestamp(), SUN_SINCE):   # missing, or written before the day ended
                     todo.append(date)
                 d -= timedelta(days=1)
             for date in todo[:DAY_PER_RUN]:
