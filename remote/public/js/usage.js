@@ -162,7 +162,7 @@ function openNight(i, quiet) {
 }
 
 /* ---------- sun card: arc from sun up to sun down, with the time solar started covering the house ---------- */
-function sunCard(sun, isToday) {
+export function sunCard(sun, isToday) {
   const el = $('u-sun'); if (!el) return;
   if (!sun || !sun.up) { el.hidden = true; return; }
   el.hidden = false;
