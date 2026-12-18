@@ -100,8 +100,13 @@ export function renderTonight() {
   const ytop = Math.max(2, Math.ceil(Math.max(0, ...kws) * 1.1)), ybot = -Math.ceil(Math.max(0, ...imps) * 1.1 * 2) / 2;
   draw('c-tonight', 'line', lab, sets, opts(kwFmt, {y2: true, ymin: ybot < -0.01 ? ybot : -1, ymax: ytop, padBottom: 18, ticks: hourTicks(slots), xticks: 40,
     now: {at: T.now_f, label: new Date(T.now_ts * 1000).toLocaleTimeString('en-AU', {hour: 'numeric', minute: '2-digit'}).replace(/\s?[ap]m/i, '')},
-    marks: (() => { const sd = app.D.recent && app.D.recent.sun && app.D.recent.sun.down; if (!sd) return null;
-      const at = (sd - T.t0) / SLOT; return at > 0 && at < n ? {list: [{at, label: 'Sun down ' + tm(sd), color: c.sun, row: 1}]} : null; })(),
+    marks: (() => {
+      const list = [], sd = app.D.recent && app.D.recent.sun && app.D.recent.sun.down;
+      if (sd) list.push({at: (sd - T.t0) / SLOT, label: 'Sun down ' + tm(sd), color: c.sun, row: 1});
+      if (ru) { const d = new Date(T.t0 * 1000); d.setDate(d.getDate() + 1); const [h, m] = ru.split(':'); d.setHours(+h, +m, 0, 0);
+        list.push({at: (d / 1000 - T.t0) / SLOT, label: 'Solar powers house ~' + hhmm12(ru), color: c.pv, row: 1}); }
+      return {list: list.filter(x => x.at > 0 && x.at < n)};
+    })(),
     band: T.window ? {from: T.window.from, to: T.window.to, label: `export ${hhmm12(s.window_start)}–${hhmm12(s.window_end)}`} : null, legend: true}));
   // summary (all figures from the hub)
   const avgN = pref('avgDays', '30');
