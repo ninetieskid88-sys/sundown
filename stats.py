@@ -529,7 +529,14 @@ def sun_times(db, a, b, now=None):
     up = first_run(lambda r: (r["pv"] or 0) >= 50)
     cover = first_run(lambda r: r["pv"] is not None and r["load"] is not None and r["pv"] >= max(r["load"], 50))
     down = None
-    good = [r["t"] for r in rows if (r["pv"] or 0) >= 50]
+    good, run = [], []                 # end of the last stretch of 15+ min of solar (ignores a one-off blip)
+    for r in rows + [{"t": None, "pv": 0}]:
+        if (r["pv"] or 0) >= 50 and (not run or r["t"] - run[-1] == 300):
+            run.append(r["t"])
+        else:
+            if len(run) >= 3:
+                good = run
+            run = [r["t"]] if (r["pv"] or 0) >= 50 else []
     if up and good:
         last = good[-1] + 300
         if b <= now or (now - last > 1800 and datetime.fromtimestamp(now).hour >= 15):
