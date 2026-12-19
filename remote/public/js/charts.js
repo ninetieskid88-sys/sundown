@@ -228,7 +228,10 @@ export async function enlarge(ids, title) {
   history.pushState({fs: 1}, '', location.href);
   ids.forEach(drawFs);
   fitFs(); setTimeout(fitFs, 400); setTimeout(fitFs, 1200);
-  // no browser full-screen mode: it makes Android pop up its own black "exit full screen" banner over the graph. Just turn the phone.
+  try {
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen({navigationUI: 'hide'});
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
+  } catch (e) { /* iPhone etc.: no lock, just turn the phone */ }
 }
 /* keep the overlay exactly on what is visible (the browser bars sliding away can leave it offset) */
 function fitFs() {
