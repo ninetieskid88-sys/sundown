@@ -227,15 +227,27 @@ export async function enlarge(ids, title) {
   ov.hidden = false; FS.ids = ids; document.body.classList.add('fs-open');
   history.pushState({fs: 1}, '', location.href);
   ids.forEach(drawFs);
+  fitFs(); setTimeout(fitFs, 400); setTimeout(fitFs, 1200);
   try {
     if (document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen({navigationUI: 'hide'});
     if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
   } catch (e) { /* iPhone etc.: no lock, just turn the phone */ }
 }
+/* keep the overlay exactly on what is visible (the browser bars sliding away can leave it offset) */
+function fitFs() {
+  const ov = document.getElementById('fs'), v = window.visualViewport;
+  if (!ov || ov.hidden) return;
+  ov.style.top = (v ? v.offsetTop : 0) + 'px'; ov.style.left = (v ? v.offsetLeft : 0) + 'px';
+  ov.style.width = (v ? v.width : innerWidth) + 'px'; ov.style.height = (v ? v.height : innerHeight) + 'px';
+  ov.style.right = ov.style.bottom = 'auto';
+  FS.ids.forEach(id => { const c = CHARTS['fs-' + id]; if (c) c.resize(); });
+}
+['resize', 'orientationchange', 'fullscreenchange'].forEach(ev => window.addEventListener(ev, () => { fitFs(); setTimeout(fitFs, 300); }));
+if (window.visualViewport) { visualViewport.addEventListener('resize', fitFs); visualViewport.addEventListener('scroll', fitFs); }
 function closeFs(fromPop) {
   const ov = document.getElementById('fs'); if (ov.hidden) return;
   FS.ids.forEach(id => { const c = CHARTS['fs-' + id]; if (c) { c.destroy(); delete CHARTS['fs-' + id]; } });
-  FS.ids = []; ov.hidden = true; document.body.classList.remove('fs-open');
+  FS.ids = []; ov.hidden = true; ov.removeAttribute('style'); document.body.classList.remove('fs-open');
   try { screen.orientation && screen.orientation.unlock && screen.orientation.unlock(); } catch (e) { /* */ }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!fromPop) history.back();

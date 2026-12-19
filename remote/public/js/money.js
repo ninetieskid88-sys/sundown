@@ -10,7 +10,7 @@ export function initMoney() {
 }
 
 export function renderMoney() {
-  pills($('m-period'), ['Week', 'Month', 'Year'].map(x => [x, x]), M.period, v => { M.period = v; M.offset = 0; renderMoney(); });
+  pills($('m-period'), ['Day', 'Week', 'Month', 'Year'].map(x => [x, x]), M.period, v => { M.period = v; M.offset = 0; renderMoney(); });
   const R = range(M);
   set('m-label', R.label);
   $('m-next').disabled = M.offset >= 0;
@@ -43,16 +43,18 @@ export function renderMoney() {
   } else $('m-track').hidden = true;
   // chart: export-window earnings
   const c = COL();
-  let lab, got, proj, nowAt = null;
+  let lab, got, proj, nowAt = null, ckeys = R.keys;
   if (M.period === 'Year') {
     lab = Array.from({length: 12}, (_, m) => new Date(R.a.getFullYear(), m, 1).toLocaleDateString('en-AU', {month: 'short'}));
     got = lab.map((_, m) => { const pre = `${R.a.getFullYear()}-${String(m + 1).padStart(2, '0')}`; const ks = past.filter(k => k.startsWith(pre)); return ks.length ? +sum(ks, 'win_usd').toFixed(2) : null; });
     proj = lab.map(() => null);
   } else {
-    lab = R.keys.map(k => M.period === 'Week' ? dayName(k, {weekday: 'short'}) : String(+k.slice(8)));
-    got = R.keys.map(k => k <= R.today && k >= ps && H[k] ? +(H[k].win_usd || 0).toFixed(2) : null);
-    proj = R.keys.map(k => k > R.today && avgWin != null ? +avgWin.toFixed(2) : null);
-    const ti = R.keys.indexOf(R.today);
+    const ck = M.period === 'Day' ? Array.from({length: 7}, (_, i) => iso(addDays(R.a, i - 6))) : R.keys;   // a day: show it with the 6 nights before
+    ckeys = ck;
+    lab = ck.map(k => M.period === 'Month' ? String(+k.slice(8)) : dayName(k, {weekday: 'short'}));
+    got = ck.map(k => k <= R.today && k >= ps && H[k] ? +(H[k].win_usd || 0).toFixed(2) : null);
+    proj = ck.map(k => k > R.today && avgWin != null ? +avgWin.toFixed(2) : null);
+    const ti = ck.indexOf(R.today);
     if (ti >= 0) nowAt = ti + 0.5;
     // today while the export window is still to come or running: earned so far + what the hub expects for the rest of tonight
     const T = app.S && app.S.tonight_chart, P = T && T.proj && T.proj['d' + pref('avgDays', '30')];
@@ -61,7 +63,7 @@ export function renderMoney() {
     }
   }
   draw('c-money', 'bar', lab, [bar('Earned', got, c.exp, {stack: 'm'}), bar('Projected (average)', proj, c.expSoft, {stack: 'm'})],
-    opts(v => '$' + (+v).toFixed(2).replace(/\.00$/, ''), {titles: M.period === 'Year' ? null : R.keys.map(k => dayName(k)), xticks: M.period === 'Month' ? 8 : 12, now: nowAt != null ? {at: nowAt, label: 'today'} : {}, padBottom: 18}));
+    opts(v => '$' + (+v).toFixed(2).replace(/\.00$/, ''), {titles: M.period === 'Year' ? null : ckeys.map(k => dayName(k)), xticks: M.period === 'Month' ? 8 : 12, now: nowAt != null ? {at: nowAt, label: 'today'} : {}, padBottom: 18}));
   set('m-cwin', win);
   // nights table
   const rows = R.keys.filter(k => k >= ps && H[k] && H[k].win_kwh > 0.01).reverse().slice(0, 40);
